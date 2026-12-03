@@ -151,6 +151,24 @@ class EstoqueAgregado(Base):
     status: Mapped[str] = mapped_column(String(20), default="ativo", index=True)
 
 
+class ConciliacaoEstoque(Base):
+    __tablename__ = "conciliacoes_estoque"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    importacao_id: Mapped[str] = mapped_column(String(40), index=True)
+    importacao_anterior_id: Mapped[str] = mapped_column(String(40))
+    criado_em: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+    produto_codigo: Mapped[str] = mapped_column(String(40), index=True)
+    produto_descricao: Mapped[str | None] = mapped_column(Text, nullable=True)
+    validade: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    anterior_kg: Mapped[Decimal] = mapped_column(Numeric(12, 3), default=0)
+    recebido_kg: Mapped[Decimal] = mapped_column(Numeric(12, 3), default=0)
+    conferido_kg: Mapped[Decimal] = mapped_column(Numeric(12, 3), default=0)
+    esperado_kg: Mapped[Decimal] = mapped_column(Numeric(12, 3), default=0)
+    wms_kg: Mapped[Decimal] = mapped_column(Numeric(12, 3), default=0)
+    diferenca_kg: Mapped[Decimal] = mapped_column(Numeric(12, 3), default=0)
+
+
 class Coletor(Base):
     __tablename__ = "coletores"
 

@@ -12,8 +12,8 @@ from backend.coletor_service import executar_adb, alvo_adb, listar_status_adb
 from backend.coletor_service import reconectar_coletor_ip
 from backend.config import get_settings
 from backend.database import get_db, init_db
-from backend.estoque_agregado_service import importar_estoque_xlsx
-from backend.models import Caixa, Coletor, EstoqueAgregado, LeituraColetor, Pallet, Pesagem, Recebimento, SessaoConferencia
+from backend.estoque_agregado_service import importar_estoque_xlsx, ultima_importacao_id
+from backend.models import Caixa, Coletor, ConciliacaoEstoque, EstoqueAgregado, LeituraColetor, Pallet, Pesagem, Recebimento, SessaoConferencia
 from backend.repository import backfill_caixas_pesagens_existentes
 from monitor import carregar_recebimento, encerrar_recebimento, iniciar_recebimento
 
@@ -805,6 +805,36 @@ def resumo_estoque(
 @app.post("/api/estoque-agregado/importar")
 def importar_estoque_agregado(payload: ImportarEstoquePayload, db: Session = Depends(get_db)) -> dict:
     return importar_estoque_xlsx(db, payload.arquivo_base64, payload.nome_arquivo)
+
+
+@app.get("/api/estoque-agregado/conciliacao")
+def conciliacao_estoque(importacao_id: str | None = None, db: Session = Depends(get_db)) -> dict:
+    importacao_id = importacao_id or ultima_importacao_id(db)
+    rows = db.scalars(
+        select(ConciliacaoEstoque)
+        .where(ConciliacaoEstoque.importacao_id == importacao_id)
+        .order_by(ConciliacaoEstoque.diferenca_kg.asc(), ConciliacaoEstoque.id.asc())
+    ).all()
+    return {
+        "importacao_id": importacao_id,
+        "importacao_anterior_id": rows[0].importacao_anterior_id if rows else None,
+        "total": len(rows),
+        "items": [
+            {
+                "id": row.id,
+                "produto_codigo": row.produto_codigo,
+                "produto_descricao": row.produto_descricao,
+                "validade": row.validade,
+                "anterior_kg": float(row.anterior_kg),
+                "recebido_kg": float(row.recebido_kg),
+                "conferido_kg": float(row.conferido_kg),
+                "esperado_kg": float(row.esperado_kg),
+                "wms_kg": float(row.wms_kg),
+                "diferenca_kg": float(row.diferenca_kg),
+            }
+            for row in rows
+        ],
+    }
 
 
 @app.get("/api/caixas")
