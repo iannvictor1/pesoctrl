@@ -4,6 +4,14 @@ Abra a aba **Inventário** no painel ou acesse `/inventario` no mesmo endereço 
 
 Para criar um inventário, preencha **Nome do operador do novo inventário** e clique em **Criar inventário**. O nome é obrigatório, fica salvo no banco e aparece no inventário, na consulta e na aba Resumo da planilha exportada. Inventários antigos mostram “Não informado”. Reinicie a API após esta atualização para adicionar automaticamente a coluna `operador_nome` ao banco e gere o novo build do frontend.
 
+## Coletor ou celular
+
+No topo da tela, escolha **Coletor (bipador)** ou **Celular (câmera)**. A escolha fica salva no aparelho e o fluxo é o mesmo nos dois modos: unitizador, endereço e caixas, gravados nas mesmas tabelas.
+
+No modo celular, cada etapa tem um botão **Ler … com a câmera**, que lê QR Code, Data Matrix e códigos de barras (Code 128, EAN, ITF, Code 39). Depois de ler o unitizador, a câmera abre sozinha para o endereço e, em seguida, para as caixas. Na leitura de caixas a câmera fica aberta: cada etiqueta lida é gravada automaticamente e o aparelho vibra. A mesma etiqueta parada na frente da câmera não é gravada de novo; para contar outra caixa com o mesmo código, afaste a câmera e leia novamente. Toque em **Concluir** para fechar. Os campos de digitação continuam disponíveis para correções.
+
+O navegador só libera a câmera em HTTPS. No celular, abra `https://IP-DO-SERVIDOR:5443/inventario` (porta `FRONTEND_HTTPS_PORT`). O certificado é autoassinado: na primeira vez, aceite o aviso do navegador (em “Avançado”, continuar para o site) e permita o uso da câmera. Se a tela for aberta em HTTP, o modo celular mostra um link para a versão HTTPS.
+
 ## Vários coletores
 
 Cada aparelho acessa o mesmo endereço e informa seu nome no campo **Nome deste coletor**. O nome fica salvo no navegador e acompanha as novas caixas registradas. Registros antigos permanecem sem identificação de coletor.
@@ -25,12 +33,18 @@ O cadastro contém os 400 endereços de `Export (25).xlsx`, armazenados em `back
 
 Ao atualizar uma instalação existente, reinicie a API para adicionar as três colunas ao banco e publique o novo build do frontend. Pallets antigos permanecem consultáveis, com os campos ausentes indicados como não informados; para novas caixas, crie um pallet pelo fluxo de unitizador e endereço.
 
+Na planilha exportada, a aba Caixas traz a coluna **Código do produto** antes do nome. O código é extraído da etiqueta gravada, inclusive em inventários antigos, e sai como número para ser cruzado com o `CODPROD`. Se a etiqueta não tiver um código identificável, a célula fica em branco.
+
 Os seletores permitem consultar inventários anteriores e suas caixas por pallet. Os números de pallet são sequenciais entre inventários. Registros encerrados ficam disponíveis para consulta e não recebem novas caixas.
 
-A leitura usa o código cadastrado da caixa ou o formato de etiqueta já interpretado pelo sistema. As informações ausentes precisam ser preenchidas; nenhum nome, peso ou validade é inventado. O mesmo código é bloqueado quando já está no inventário, inclusive em outro pallet; pode ser contado novamente em outro inventário. Esse controle pressupõe códigos individuais por caixa.
+O nome do produto vem da planilha `produtos.xlsx`, na pasta principal do sistema (colunas `CODPROD` e `DESCRICAO`, localizadas pelo nome na primeira aba). Para atualizar os produtos, substitua o arquivo mantendo esse nome: a próxima leitura usa a nova versão, sem reiniciar. Se o novo arquivo não puder ser lido, a última versão válida carregada continua em uso até a API ser reiniciada e o erro aparece no log da API. O código da etiqueta precisa ser idêntico ao `CODPROD` (zeros à esquerda são ignorados); se não existir na planilha, a tela informa qual produto está faltando. Produtos fora de linha também são aceitos. A planilha não altera saldos: a importação de estoque continua responsável por eles.
+
+A leitura usa o código cadastrado da caixa ou o formato de etiqueta já interpretado pelo sistema. As informações ausentes precisam ser preenchidas; nenhum nome, peso ou validade é inventado. Na etiqueta padrão (`02` + GTIN de 14 dígitos + `37` + peso + `15` + validade AAMMDD no final), o peso é lido pela posição: tudo entre o GTIN e os oito últimos caracteres. Assim, pesos que contêm `15` ou `37` (ex.: 22,15 kg ou 21,37 kg) são lidos corretamente. Códigos fora desse padrão continuam com a interpretação anterior.
+
+O código da etiqueta contém apenas produto, peso e validade, então duas caixas iguais têm o mesmo código. Quando um código já está no inventário (em qualquer pallet), a leitura não é gravada de imediato: a tela mostra **Etiqueta repetida** com a caixa e o horário da leitura anterior, e o aparelho vibra três vezes. Confira fisicamente e toque em **É outra caixa** para registrar ou **Mesma caixa** para descartar. No modo câmera a pergunta aparece sobre a câmera; ler de novo a mesma etiqueta enquanto ela aguarda não gera outra pergunta. Em outro inventário o mesmo código é livre.
 
 O inventário não depende do logcat/ADB e não dá baixa no estoque. As tabelas `inventarios`, `inventario_pallets` e `inventario_caixas` são criadas na inicialização da API. Após atualizar uma API já em execução, reinicie-a para disponibilizar as rotas e criar as tabelas.
 
 É necessária conexão com a API. Leituras pendentes ficam apenas na memória da página até a confirmação do banco. Em caso de falha, confira a mensagem e revise a leitura; não feche a página com leituras pendentes ou não confirmadas.
 
-Validação: ` .\.venv\Scripts\python.exe -m unittest backend.test_inventario -v` (dependências em `requirements-dev.txt`). No frontend: `npx tsc --noEmit` e `npm run build`.
+Validação: ` .\.venv\Scripts\python.exe -m unittest backend.test_inventario backend.test_catalogo_produtos backend.test_conciliacao -v` (dependências em `requirements-dev.txt`). No frontend: `npx tsc --noEmit` e `npm run build`.

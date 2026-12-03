@@ -4,6 +4,7 @@ import uuid
 from io import BytesIO
 from openpyxl import load_workbook
 from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -19,6 +20,11 @@ from backend.models import InventarioCaixa, EstoqueAgregado
 
 class InventarioTest(unittest.TestCase):
     def setUp(self):
+        # Os testes não dependem do produtos.xlsx real.
+        self.produtos = {'123': 'Carne teste', '607': 'Produto 607', '3506': 'Sobrepaleta', '3600': 'Costela cordeiro'}
+        catalogo = patch('backend.catalogo_produtos.carregar_catalogo', side_effect=lambda: self.produtos)
+        self.catalogo = catalogo.start()
+        self.addCleanup(catalogo.stop)
         self.schema = None
         if os.environ.get('INVENTARIO_TEST_POSTGRES') == '1':
             from backend.database import engine
@@ -93,7 +99,7 @@ class InventarioTest(unittest.TestCase):
             return self.client.post(destinos[n % 3] + '/caixas', json=dict(
                 codigo='ETIQUETA-REPETIDA', descricao='Produto concorrente',
                 validade='2027-01-31', peso_kg='10.125', leitura_id=f'simultanea-{n}',
-                coletor_nome=f'Coletor {n % 3 + 1}',
+                coletor_nome=f'Coletor {n % 3 + 1}', confirmar_repetida=True,
             ))
 
         with ThreadPoolExecutor(max_workers=6) as pool:
@@ -177,7 +183,7 @@ class InventarioTest(unittest.TestCase):
         self.assertEqual(self.client.post(path+'/caixas', json=payload).status_code, 200)
         self.assertEqual(self.client.post(path+'/caixas', json=payload).status_code, 200)
         for n in range(2, 6):
-            self.assertEqual(self.client.post(path+'/caixas', json={**payload, 'leitura_id': f'leitura-{n}'}).status_code, 200)
+            self.assertEqual(self.client.post(path+'/caixas', json={**payload, 'leitura_id': f'leitura-{n}', 'confirmar_repetida': True}).status_code, 200)
         self.assertEqual(self.client.post(f'/api/inventarios/{inv}/pallets/{pallet2}/caixas', json=payload).status_code, 404)
         self.assertEqual(self.client.post(path2+'/caixas', json=payload).status_code, 200)
         with Session(self.engine) as db:
@@ -195,7 +201,7 @@ class InventarioTest(unittest.TestCase):
     def test_etiqueta_automatica_e_dados_invalidos(self):
         inv, pallet, path = self.criar()
         with Session(self.engine) as db:
-            db.add(EstoqueAgregado(importacao_id='teste', produto_codigo='123', produto_descricao='Carne teste', saldo_disponivel_atual_kg=100))
+            db.add(EstoqueAgregado(importacao_id='teste', produto_codigo='123', produto_descricao='Nome antigo do estoque', saldo_disponivel_atual_kg=100))
             db.commit()
         resposta = self.client.post(path+'/caixas', json={'codigo': 'LA,001233712.34515270131'})
         self.assertEqual(resposta.status_code, 200, resposta.text)
@@ -208,6 +214,81 @@ class InventarioTest(unittest.TestCase):
         with Session(self.engine) as db:
             self.assertEqual(db.scalar(select(EstoqueAgregado.saldo_disponivel_atual_kg)), 100)
 
+    def test_etiqueta_com_15_e_37_no_peso(self):
+        from decimal import Decimal
+        from backend.coletor_service import interpretar_etiqueta
+        for centavos in range(100, 10000):
+            peso = Decimal(centavos) / 100
+            texto = format(peso.normalize(), 'f')
+            for gtin in ('00000000003506', '00000000003706', '00000000001537'):
+                dados = interpretar_etiqueta(f'LA,02{gtin}37{texto}15271105')
+                self.assertEqual(dados['peso_lido_kg'], peso, texto)
+                self.assertEqual(dados['validade_lida'], '05/11/2027', texto)
+                self.assertEqual(dados['produto_codigo'], gtin.lstrip('0'), texto)
+        # Formatos fora do padrão continuam com a interpretação anterior.
+        self.assertEqual(interpretar_etiqueta('001233712.34515270131')['peso_lido_kg'], Decimal('12.345'))
+        concatenada = interpretar_etiqueta('020200000000002723378.815261105372515271107')
+        self.assertEqual((concatenada['peso_lido_kg'], concatenada['validade_lida']), (Decimal('25.000'), '07/11/2027'))
+
+    def test_caixa_com_peso_terminado_em_15_e_37(self):
+        inv, pallet, path = self.criar()
+        for codigo, peso in [('02000000000035063722.1515271105', '22.150'), ('02000000000035063721.3715271105', '21.370')]:
+            resposta = self.client.post(path+'/caixas', json={'codigo': codigo})
+            self.assertEqual(resposta.status_code, 200, resposta.text)
+            self.assertEqual((float(resposta.json()['peso_kg']), resposta.json()['validade']), (float(peso), '05/11/2027'))
+
+    def test_produto_vem_da_planilha_com_codigo_completo(self):
+        inv, pallet, path = self.criar()
+        resposta = self.client.post(path+'/caixas', json={'codigo': '02000000000036003715.0015270109'})
+        self.assertEqual(resposta.status_code, 200, resposta.text)
+        self.assertEqual(resposta.json()['descricao'], 'Costela cordeiro')
+        # 3607 não está na planilha: não pode virar o produto 607, nem usar o nome do estoque.
+        with Session(self.engine) as db:
+            db.add(EstoqueAgregado(importacao_id='teste', produto_codigo='3607', produto_descricao='Nome do estoque', saldo_disponivel_atual_kg=100))
+            db.commit()
+        for codigo in ['02000000000036073715.0015270109', '0036073715.0015270109']:
+            resposta = self.client.post(path+'/caixas', json={'codigo': codigo})
+            self.assertEqual(resposta.status_code, 422)
+            self.assertIn('nome (produto 3607 não está na planilha de produtos)', resposta.json()['detail'])
+            self.assertNotIn('peso', resposta.json()['detail'])
+        # O nome informado manualmente continua aceito.
+        resposta = self.client.post(path+'/caixas', json={'codigo': '02000000000036073715.0015270109', 'descricao': 'Manual'})
+        self.assertEqual((resposta.status_code, resposta.json()['descricao']), (200, 'Manual'))
+
+    def test_planilha_indisponivel(self):
+        from backend.catalogo_produtos import CatalogoIndisponivel
+        inv, pallet, path = self.criar()
+        self.catalogo.side_effect = CatalogoIndisponivel('arquivo ausente')
+        etiqueta = {'codigo': '02000000000036003715.0015270109'}
+        resposta = self.client.post(path+'/caixas', json=etiqueta)
+        self.assertEqual(resposta.status_code, 503)
+        self.assertIn('produtos.xlsx', resposta.json()['detail'])
+        self.assertEqual(self.client.post(path+'/caixas', json={**etiqueta, 'descricao': 'Manual'}).status_code, 200)
+
+    def test_etiqueta_repetida_exige_confirmacao(self):
+        inv, pallet, path = self.criar()
+        outro = f'/api/inventarios/{inv}/pallets/{self.novo_pallet(inv)}'
+        inv2, pallet2, path2 = self.criar()
+        payload = dict(codigo='CX-IGUAL', descricao='Produto', validade='2027-01-31', peso_kg='22.680')
+        primeira = self.client.post(path+'/caixas', json={**payload, 'leitura_id': 'a'})
+        self.assertEqual(primeira.status_code, 200)
+        for destino, leitura in [(path, 'b'), (outro, 'c')]:
+            resposta = self.client.post(destino+'/caixas', json={**payload, 'leitura_id': leitura})
+            self.assertEqual(resposta.status_code, 409)
+            detalhe = resposta.json()['detail']
+            self.assertEqual(detalhe['tipo'], 'codigo_repetido')
+            self.assertEqual(detalhe['caixas'][0]['id'], primeira.json()['id'])
+            self.assertIn(f"caixa #{primeira.json()['id']}", detalhe['mensagem'])
+        # Reenvio da mesma leitura já gravada continua idempotente.
+        self.assertEqual(self.client.post(path+'/caixas', json={**payload, 'leitura_id': 'a'}).json()['id'], primeira.json()['id'])
+        confirmada = self.client.post(outro+'/caixas', json={**payload, 'leitura_id': 'c', 'confirmar_repetida': True})
+        self.assertEqual(confirmada.status_code, 200)
+        self.assertIn('2 vezes', self.client.post(path+'/caixas', json={**payload, 'leitura_id': 'd'}).json()['detail']['mensagem'])
+        # Em outro inventário o mesmo código é livre.
+        self.assertEqual(self.client.post(path2+'/caixas', json={**payload, 'leitura_id': 'e'}).status_code, 200)
+        with Session(self.engine) as db:
+            self.assertEqual(len(db.scalars(select(InventarioCaixa).where(InventarioCaixa.inventario_id == inv)).all()), 2)
+
     def test_resumos_pallets_sem_multiplicar_caixas(self):
         inv, pallet, path = self.criar()
         vazio = self.client.post('/api/inventarios', json={'operador_nome': 'Maria Silva'}).json()['id']
@@ -215,7 +296,7 @@ class InventarioTest(unittest.TestCase):
         for numero, destino in enumerate([path, path, f'/api/inventarios/{inv}/pallets/{outro}']):
             response = self.client.post(destino + '/caixas', json=dict(
                 codigo='REPETIDO', descricao='Produto', validade='2027-01-31',
-                peso_kg='12.345', leitura_id=f'resumo-{numero}',
+                peso_kg='12.345', leitura_id=f'resumo-{numero}', confirmar_repetida=True,
             ))
             self.assertEqual(response.status_code, 200)
         response = self.client.get('/api/inventarios/resumos')
@@ -234,8 +315,9 @@ class InventarioTest(unittest.TestCase):
         for n in range(2):
             self.client.post(path + '/caixas', json=dict(
                 codigo='00012345678901234567890', descricao='=PRODUTO',
-                validade='2027-01-31', peso_kg='12.345', coletor_nome='=COLETOR', leitura_id=f'excel-{n}',
+                validade='2027-01-31', peso_kg='12.345', coletor_nome='=COLETOR', leitura_id=f'excel-{n}', confirmar_repetida=True,
             ))
+        self.assertEqual(self.client.post(path + '/caixas', json={'codigo': '02000000000036003715.0015270109'}).status_code, 200)
         self.client.post(path + '/encerrar')
         self.client.post(f'/api/inventarios/{inv}/encerrar')
         response = self.client.get(f'/api/inventarios/{inv}/exportar')
@@ -244,20 +326,26 @@ class InventarioTest(unittest.TestCase):
         wb = load_workbook(BytesIO(response.content))
         self.assertEqual(wb.sheetnames, ['Resumo', 'Pallets', 'Caixas'])
         self.assertEqual(wb['Resumo']['B2'].value, 'encerrado')
-        self.assertEqual(wb['Resumo']['B7'].value, 2)
-        self.assertEqual(wb['Resumo']['B8'].value, 24.69)
-        self.assertEqual(wb['Pallets']['G2'].value, 24.69)
-        self.assertEqual(wb['Caixas'].max_row, 3)
+        self.assertEqual(wb['Resumo']['B7'].value, 3)
+        self.assertEqual(wb['Resumo']['B8'].value, 39.69)
+        self.assertEqual(wb['Pallets']['G2'].value, 39.69)
+        self.assertEqual(wb['Caixas'].max_row, 4)
         self.assertEqual(wb['Caixas']['A2'].value, inv)
         self.assertEqual(wb['Caixas']['B2'].value, pallet)
-        self.assertEqual(wb['Caixas']['D2'].value, '=PRODUTO')
-        self.assertEqual(wb['Caixas']['D2'].data_type, 's')
-        self.assertEqual(wb['Caixas']['G2'].data_type, 's')
-        self.assertEqual(wb['Caixas']['F2'].value, 12.345)
+        self.assertEqual([c.value for c in wb['Caixas'][1]][3:5], ['Código do produto', 'Produto'])
+        # Etiqueta sem código de produto fica em branco; a padrão traz o código como número.
+        self.assertIsNone(wb['Caixas']['D2'].value)
+        self.assertEqual((wb['Caixas']['D4'].value, wb['Caixas']['D4'].data_type), (3600, 'n'))
+        self.assertEqual((wb['Caixas']['E4'].value, wb['Caixas']['G4'].value), ('Costela cordeiro', 15))
+        self.assertEqual(wb['Caixas']['G4'].number_format, '#,##0.000')
+        self.assertEqual(wb['Caixas']['E2'].value, '=PRODUTO')
+        self.assertEqual(wb['Caixas']['E2'].data_type, 's')
+        self.assertEqual(wb['Caixas']['H2'].data_type, 's')
+        self.assertEqual(wb['Caixas']['G2'].value, 12.345)
         self.assertEqual(wb['Pallets']['I2'].value, '000123')
-        self.assertEqual(wb['Caixas']['I2'].value, '000123')
-        self.assertEqual(wb['Caixas']['J2'].value, 'R 1 ; C 1 ; A 1 ; AP 1')
-        self.assertEqual(wb['Caixas']['K2'].value, '1959947609')
+        self.assertEqual(wb['Caixas']['J2'].value, '000123')
+        self.assertEqual(wb['Caixas']['K2'].value, 'R 1 ; C 1 ; A 1 ; AP 1')
+        self.assertEqual(wb['Caixas']['L2'].value, '1959947609')
         vazio = self.client.post('/api/inventarios', json={'operador_nome': 'Maria Silva'}).json()['id']
         response = self.client.get(f'/api/inventarios/{vazio}/exportar')
         wb = load_workbook(BytesIO(response.content))

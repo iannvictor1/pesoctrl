@@ -6,6 +6,8 @@ from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.utils import get_column_letter
 
+from backend.coletor_service import interpretar_etiqueta
+
 
 def gerar_planilha(inventario: dict) -> bytes:
     wb = Workbook()
@@ -42,17 +44,21 @@ def gerar_planilha(inventario: dict) -> bytes:
     ws_pallets = wb.create_sheet("Pallets")
     linha(ws_pallets, ["Inventário", "Pallet", "Status", "Início", "Encerramento", "Caixas", "Peso total (kg)", "Coletores", "Unitizador", "Endereço", "Código do endereço"])
     ws_caixas = wb.create_sheet("Caixas")
-    linha(ws_caixas, ["Inventário", "Pallet", "ID da caixa", "Produto", "Validade", "Peso (kg)", "Coletor", "Data da leitura", "Unitizador", "Endereço", "Código do endereço"])
+    linha(ws_caixas, ["Inventário", "Pallet", "ID da caixa", "Código do produto", "Produto", "Validade", "Peso (kg)", "Coletor", "Data da leitura", "Unitizador", "Endereço", "Código do endereço"])
     for p in pallets:
         linha(ws_pallets, [inventario["id"], p["id"], p["status"], p["inicio"], p["fim"], len(p["caixas"]),
                           sum((c["peso_kg"] for c in p["caixas"]), Decimal("0")),
                           ", ".join(sorted({c["coletor_nome"] for c in p["caixas"] if c.get("coletor_nome")})), p.get("unitizador"), p.get("endereco"), p.get("endereco_codigo")])
         ws_pallets.cell(ws_pallets.max_row, 7).number_format = '#,##0.000'
         for c in sorted(p["caixas"], key=lambda c: c["id"]):
-            linha(ws_caixas, [inventario["id"], p["id"], c["id"], c["descricao"], c["validade"], c["peso_kg"], c.get("coletor_nome"), c["data_hora"], p.get("unitizador"), p.get("endereco"), p.get("endereco_codigo")])
-            ws_caixas.cell(ws_caixas.max_row, 6).number_format = '#,##0.000'
+            # O código vem da etiqueta gravada, então inventários antigos também o exibem.
+            # Como número, pode ser cruzado com o CODPROD da planilha de produtos.
+            produto = interpretar_etiqueta(c["codigo"])["produto_codigo"]
+            linha(ws_caixas, [inventario["id"], p["id"], c["id"], int(produto) if produto else None, c["descricao"], c["validade"], c["peso_kg"], c.get("coletor_nome"), c["data_hora"], p.get("unitizador"), p.get("endereco"), p.get("endereco_codigo")])
+            ws_caixas.cell(ws_caixas.max_row, 4).number_format = '0'
+            ws_caixas.cell(ws_caixas.max_row, 7).number_format = '#,##0.000'
 
-    for ws, widths in [(resumo, [28, 64]), (ws_pallets, [14, 12, 16, 23, 23, 12, 20, 38, 24, 40, 24]), (ws_caixas, [14, 12, 15, 50, 16, 18, 28, 23, 24, 40, 24])]:
+    for ws, widths in [(resumo, [28, 64]), (ws_pallets, [14, 12, 16, 23, 23, 12, 20, 38, 24, 40, 24]), (ws_caixas, [14, 12, 15, 20, 50, 16, 18, 28, 23, 24, 40, 24])]:
         ws.freeze_panes = "A2"
         ws.sheet_view.showGridLines = False
         ws.row_dimensions[1].height = 28

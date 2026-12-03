@@ -13,6 +13,7 @@ from decimal import Decimal, InvalidOperation
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from backend.catalogo_produtos import CatalogoIndisponivel, descricao_produto
 from backend.config import get_settings
 from backend.models import Caixa, Coletor, EstoqueAgregado, LeituraColetor, SessaoConferencia
 
@@ -54,19 +55,28 @@ def _formatar_data_gs1(value: str | None) -> str | None:
     return data.strftime("%d/%m/%Y")
 
 
-def _codigos_produto_conhecidos(db: Session) -> set[str]:
-    agregados = db.scalars(select(EstoqueAgregado.produto_codigo).where(EstoqueAgregado.status == "ativo")).all()
-    caixas = db.scalars(select(Caixa.descricao).limit(5000)).all()
-    codigos = {str(codigo).lstrip("0") for codigo in agregados if codigo}
-    for descricao in caixas:
-        match = re.match(r"^\s*(\d+)\s*-", descricao or "")
-        if match:
-            codigos.add(match.group(1).lstrip("0"))
-    return {codigo for codigo in codigos if codigo}
+def _produto_do_prefixo(prefixo: str) -> str | None:
+    # Só o código completo vale: usar apenas o final trocaria produtos (3607 viraria 607).
+    return re.sub(r"\D", "", prefixo)[-8:].lstrip("0") or None
 
 
-def interpretar_etiqueta(codigo_normalizado: str, codigos_conhecidos: set[str]) -> dict:
+# Etiqueta padrão: 02 + GTIN (14 dígitos) + 37 + peso + 15 + validade AAMMDD no final.
+# GTIN e validade têm tamanho fixo, então o peso é exatamente o que fica entre eles,
+# mesmo quando contém "15" ou "37" (ex.: 22.15 kg, 21.37 kg).
+ETIQUETA_PADRAO_RE = re.compile(r"02(?P<gtin>\d{14})37(?P<peso>\d+(?:\.\d+)?)15(?P<data>\d{6})")
+
+
+def interpretar_etiqueta(codigo_normalizado: str) -> dict:
     codigo = normalizar_codigo(codigo_normalizado)
+    padrao = ETIQUETA_PADRAO_RE.fullmatch(codigo)
+    if padrao and _formatar_data_gs1(padrao.group("data")):
+        return {
+            "produto_codigo": padrao.group("gtin").lstrip("0") or None,
+            "peso_lido_kg": _decimal_kg(padrao.group("peso")),
+            "validade_lida": _formatar_data_gs1(padrao.group("data")),
+        }
+
+    # Formatos fora do padrão (leituras concatenadas, restos de log): heurística anterior.
     validade_match = list(re.finditer(r"15(?P<data>\d{6})", codigo))
     validade_pos = validade_match[-1].start() if validade_match else -1
     validade = _formatar_data_gs1(validade_match[-1].group("data")) if validade_match else None
@@ -76,14 +86,7 @@ def interpretar_etiqueta(codigo_normalizado: str, codigos_conhecidos: set[str]) 
     peso_lido = None
 
     if posicoes_37:
-        prefixo_produto = re.sub(r"\D", "", codigo[2:posicoes_37[0]])
-        candidatos = []
-        for tamanho in range(8, 2, -1):
-            if len(prefixo_produto) >= tamanho:
-                candidatos.append(prefixo_produto[-tamanho:].lstrip("0"))
-        produto_codigo = next((c for c in candidatos if c in codigos_conhecidos), None)
-        if not produto_codigo and candidatos:
-            produto_codigo = candidatos[-1]
+        produto_codigo = _produto_do_prefixo(codigo[2:posicoes_37[0]])
 
         pos_peso = max((pos for pos in posicoes_37 if validade_pos == -1 or pos < validade_pos), default=posicoes_37[-1])
         fim_peso = validade_pos if validade_pos > pos_peso else len(codigo)
@@ -167,33 +170,28 @@ def _encontrar_caixa(db: Session, codigo_lido: str, codigo_normalizado: str) -> 
     )
 
 
-def _produto_descricao(db: Session, produto_codigo: str | None) -> str | None:
+def _descricao_estoque(db: Session, produto_codigo: str | None) -> str | None:
     if not produto_codigo:
         return None
-    agregado = db.scalar(
+    return db.scalar(
         select(EstoqueAgregado.produto_descricao)
         .where(EstoqueAgregado.produto_codigo == produto_codigo, EstoqueAgregado.status == "ativo")
         .order_by(EstoqueAgregado.importado_em.desc())
         .limit(1)
     )
-    if agregado:
-        return agregado
-    caixa = db.scalar(select(Caixa.descricao).where(Caixa.descricao.ilike(f"{produto_codigo} -%")).limit(1))
-    return caixa
 
 
 def _encontrar_caixa_por_dados(
     db: Session,
     produto_codigo: str | None,
-    produto_descricao: str | None,
+    descricoes: set[str],
     peso: Decimal | None,
     validade: str | None,
 ) -> Caixa | None:
     if not produto_codigo or peso is None or not validade:
         return None
     condicoes_produto = [Caixa.descricao.ilike(f"{produto_codigo} -%")]
-    if produto_descricao:
-        condicoes_produto.append(Caixa.descricao.ilike(produto_descricao))
+    condicoes_produto.extend(Caixa.descricao.ilike(descricao) for descricao in descricoes)
     query = (
         select(Caixa)
         .where(Caixa.status == "em_estoque", Caixa.peso_kg == peso, Caixa.validade == validade, or_(*condicoes_produto))
@@ -230,16 +228,22 @@ def _baixar_agregado(agregado: EstoqueAgregado, peso: Decimal | None) -> bool:
 
 
 def _baixar_por_regra(db: Session, codigo_lido: str, codigo_normalizado: str) -> tuple[Caixa | None, EstoqueAgregado | None, str, str | None, dict]:
-    codigos_conhecidos = _codigos_produto_conhecidos(db)
-    dados = interpretar_etiqueta(codigo_normalizado, codigos_conhecidos)
-    dados["produto_descricao"] = _produto_descricao(db, dados["produto_codigo"])
+    dados = interpretar_etiqueta(codigo_normalizado)
+    descricao_estoque = _descricao_estoque(db, dados["produto_codigo"])
+    try:
+        descricao_planilha = descricao_produto(dados["produto_codigo"])
+    except CatalogoIndisponivel:
+        # A baixa usa o código da etiqueta; sem a planilha, só o nome exibido vem do estoque.
+        descricao_planilha = None
+    dados["produto_descricao"] = descricao_planilha or descricao_estoque
 
     caixa = _encontrar_caixa(db, codigo_lido, codigo_normalizado)
     if caixa is None:
         caixa = _encontrar_caixa_por_dados(
             db,
             dados["produto_codigo"],
-            dados["produto_descricao"],
+            # Caixas já impressas podem usar o nome do estoque, diferente do nome da planilha.
+            {descricao for descricao in (descricao_planilha, descricao_estoque) if descricao},
             dados["peso_lido_kg"],
             dados["validade_lida"],
         )
@@ -253,14 +257,14 @@ def _baixar_por_regra(db: Session, codigo_lido: str, codigo_normalizado: str) ->
     agregado = _maior_saldo_agregado(db, dados["produto_codigo"], dados["validade_lida"])
     if agregado is not None:
         if _baixar_agregado(agregado, dados["peso_lido_kg"]):
-            dados["produto_descricao"] = agregado.produto_descricao
+            dados["produto_descricao"] = dados["produto_descricao"] or agregado.produto_descricao
             return None, agregado, "baixada_agregado_produto_validade", "produto_validade_agregado", dados
         return None, agregado, "divergencia_saldo_insuficiente", "produto_validade_agregado", dados
 
     agregado = _maior_saldo_agregado(db, dados["produto_codigo"])
     if agregado is not None:
         if _baixar_agregado(agregado, dados["peso_lido_kg"]):
-            dados["produto_descricao"] = agregado.produto_descricao
+            dados["produto_descricao"] = dados["produto_descricao"] or agregado.produto_descricao
             return None, agregado, "baixada_agregado_produto", "produto_agregado", dados
         return None, agregado, "divergencia_saldo_insuficiente", "produto_agregado", dados
 

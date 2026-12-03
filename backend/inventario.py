@@ -11,10 +11,8 @@ from sqlalchemy.orm import Session
 
 from backend.database import get_db
 from backend.models import Inventario, InventarioPallet, InventarioCaixa
-from backend.coletor_service import (
-    normalizar_codigo, interpretar_etiqueta, _codigos_produto_conhecidos,
-    _encontrar_caixa, _produto_descricao,
-)
+from backend.catalogo_produtos import CatalogoIndisponivel, descricao_produto
+from backend.coletor_service import normalizar_codigo, interpretar_etiqueta, _encontrar_caixa
 
 router = APIRouter(prefix="/api/inventarios", tags=["Inventário"])
 ENDERECOS = json.loads((Path(__file__).parent / "data" / "enderecos_inventario.json").read_text(encoding="utf-8"))
@@ -39,6 +37,9 @@ class LeituraPayload(BaseModel):
     descricao: str | None = Field(default=None, max_length=500)
     validade: str | None = None
     peso_kg: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=3)
+    # O código da etiqueta só traz produto, peso e validade: caixas iguais têm o mesmo código.
+    # Uma repetição só é gravada quando o operador confirma que é outra caixa.
+    confirmar_repetida: bool = False
 
 
 def obter_inventario(db, inventario_id, aberto=False):
@@ -188,9 +189,27 @@ def adicionar(inventario_id: int, pallet_id: int, payload: LeituraPayload, db: S
             if existente.codigo != codigo or existente.pallet_id != pallet_id:
                 raise HTTPException(409, "Identificador de leitura já utilizado para outra caixa.")
             return campos(existente)
+    if not payload.confirmar_repetida:
+        anteriores = db.scalars(select(InventarioCaixa).where(InventarioCaixa.inventario_id == inventario_id, InventarioCaixa.codigo == codigo).order_by(InventarioCaixa.id)).all()
+        if anteriores:
+            ultima = anteriores[-1]
+            vezes = "1 vez" if len(anteriores) == 1 else f"{len(anteriores)} vezes"
+            raise HTTPException(409, {
+                "tipo": "codigo_repetido",
+                "mensagem": f"Etiqueta já registrada {vezes} neste inventário (última: caixa #{ultima.id}, pallet {ultima.pallet_id}, às {ultima.data_hora:%H:%M:%S}). Confirme se é outra caixa com o mesmo peso.",
+                "caixas": [{"id": c.id, "pallet_id": c.pallet_id, "data_hora": c.data_hora.isoformat()} for c in anteriores],
+            })
     caixa = _encontrar_caixa(db, payload.codigo, codigo)
-    dados = interpretar_etiqueta(codigo, _codigos_produto_conhecidos(db))
-    descricao = (payload.descricao or (caixa.descricao if caixa else None) or _produto_descricao(db, dados['produto_codigo']) or '').strip()
+    dados = interpretar_etiqueta(codigo)
+    descricao = (payload.descricao or '').strip()
+    if not descricao:
+        try:
+            descricao = descricao_produto(dados['produto_codigo']) or (caixa.descricao if caixa else '')
+        except CatalogoIndisponivel:
+            descricao = caixa.descricao if caixa else ''
+            if not descricao:
+                raise HTTPException(503, "Não foi possível ler a planilha de produtos (produtos.xlsx). Confira o arquivo no servidor e tente novamente.")
+        descricao = descricao.strip()
     peso = payload.peso_kg or (caixa.peso_kg if caixa else None) or dados['peso_lido_kg']
     validade = payload.validade or (caixa.validade if caixa else None) or dados['validade_lida']
     try:
@@ -198,8 +217,16 @@ def adicionar(inventario_id: int, pallet_id: int, payload: LeituraPayload, db: S
         validade = data.strftime('%d/%m/%Y')
     except ValueError:
         validade = None
-    if not descricao or not validade or peso is None or not peso.is_finite() or peso <= 0 or peso >= Decimal('1000000000'):
-        raise HTTPException(422, "Não foi possível identificar nome, validade e peso. Complete os dados da caixa abaixo e tente novamente.")
+    faltando = []
+    if not descricao:
+        produto = dados['produto_codigo']
+        faltando.append(f"nome (produto {produto} não está na planilha de produtos)" if produto else "nome")
+    if not validade:
+        faltando.append("validade")
+    if peso is None or not peso.is_finite() or peso <= 0 or peso >= Decimal('1000000000'):
+        faltando.append("peso")
+    if faltando:
+        raise HTTPException(422, f"Não foi possível identificar: {', '.join(faltando)}. Complete os dados da caixa e tente novamente.")
     row = InventarioCaixa(inventario_id=inventario_id, pallet_id=pallet_id, codigo=codigo, leitura_id=payload.leitura_id, coletor_nome=payload.coletor_nome, descricao=descricao, validade=validade, peso_kg=peso)
     db.add(row)
     db.commit()
