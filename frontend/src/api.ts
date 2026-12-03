@@ -25,7 +25,8 @@ export async function request<T>(
   params: Record<string, QueryValue> = {},
   init: RequestInit = {},
 ): Promise<T> {
-  const url = new URL(`${API_BASE}${path}`);
+  // Com API_BASE vazio (Docker/Nginx) o caminho é relativo à própria página.
+  const url = new URL(`${API_BASE}${path}`, window.location.origin);
   Object.entries(params).forEach(([key, value]) => {
     if (value !== undefined && value !== null && value !== '') {
       url.searchParams.set(key, String(value));
@@ -35,10 +36,19 @@ export async function request<T>(
   const response = await fetch(url, init);
   if (!response.ok) {
     const body = await response.json().catch(() => null);
-    if (typeof body?.detail === 'string') throw new Error(body.detail);
-    throw new Error(`Erro ${response.status}: ${response.statusText}`);
+    const detail = body?.detail;
+    if (typeof detail === 'string') throw new ApiError(detail, response.status);
+    if (typeof detail?.mensagem === 'string') throw new ApiError(detail.mensagem, response.status, detail);
+    throw new ApiError(`Erro ${response.status}: ${response.statusText}`, response.status);
   }
   return response.json();
+}
+
+// Erro da API com o status HTTP e, quando houver, o detalhe estruturado (ex.: { tipo: 'codigo_repetido' }).
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number, readonly dados?: { tipo?: string; [chave: string]: unknown }) {
+    super(message);
+  }
 }
 
 export type Lista<T> = {
@@ -330,5 +340,25 @@ export function importarEstoqueAgregado(payload: { nome_arquivo?: string; arquiv
     importacao_id?: string;
     linhas_importadas?: number;
     linhas_ignoradas?: number;
+    conciliacao?: { importacao_anterior_id: string; divergencias: number; falta_kg: number; sobra_kg: number } | null;
   }>('/api/estoque-agregado/importar', payload);
+}
+
+export type Divergencia = {
+  id: number;
+  produto_codigo: string;
+  produto_descricao: string | null;
+  validade: string | null;
+  anterior_kg: number;
+  recebido_kg: number;
+  conferido_kg: number;
+  esperado_kg: number;
+  wms_kg: number;
+  diferenca_kg: number;
+};
+
+export function listarConciliacao() {
+  return request<Lista<Divergencia> & { importacao_id: string | null; importacao_anterior_id: string | null }>(
+    '/api/estoque-agregado/conciliacao',
+  );
 }

@@ -2,10 +2,11 @@ import InventarioTab from './Inventario';
 import ConsultaInventarios from './ConsultaInventarios';
 import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Activity, Barcode, Boxes, Database, FileUp, Plus, Play, RefreshCcw, Search, Square, Trash2, Truck, Usb, Weight } from 'lucide-react';
+import { Activity, AlertTriangle, Barcode, Boxes, Database, FileUp, Plus, Play, RefreshCcw, Search, Square, Trash2, Truck, Usb, Weight } from 'lucide-react';
 import {
   Caixa,
   Coletor,
+  Divergencia,
   EstoqueResumo,
   FiltrosPesquisa,
   LeituraColetor,
@@ -24,6 +25,7 @@ import {
   iniciarConferencia,
   listarCaixas,
   listarColetores,
+  listarConciliacao,
   listarEstoque,
   listarLeituras,
   listarPesagens,
@@ -35,7 +37,7 @@ import {
   statusColetorOperacional,
 } from './api';
 
-type Aba = 'consulta-inventarios' | 'inventario' | 'estoque' | 'saidas' | 'caixas' | 'pesagens' | 'recebimentos' | 'coletores';
+type Aba = 'consulta-inventarios' | 'inventario' | 'estoque' | 'divergencias' | 'saidas' | 'caixas' | 'pesagens' | 'recebimentos' | 'coletores';
 
 const formatKg = (value: number | null | undefined) =>
   new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 3, maximumFractionDigits: 3 }).format(value ?? 0);
@@ -174,6 +176,7 @@ function PainelDesktop() {
   const [recebimentos, setRecebimentos] = useState<Recebimento[]>([]);
   const [coletores, setColetores] = useState<Coletor[]>([]);
   const [saidas, setSaidas] = useState<LeituraColetor[]>([]);
+  const [divergencias, setDivergencias] = useState<Divergencia[]>([]);
   const [leituras, setLeituras] = useState<LeituraColetor[]>([]);
   const [sessaoSelecionada, setSessaoSelecionada] = useState<number | null>(null);
   const [totais, setTotais] = useState({ estoque: 0, saidas: 0, caixas: 0, pesagens: 0, recebimentos: 0, coletores: 0 });
@@ -197,13 +200,14 @@ function PainelDesktop() {
     try {
       await health();
       setStatusApi('online');
-      const [dadosEstoque, dadosSaidas, dadosCaixas, dadosPesagens, dadosRecebimentos, dadosColetores] = await Promise.all([
+      const [dadosEstoque, dadosSaidas, dadosCaixas, dadosPesagens, dadosRecebimentos, dadosColetores, dadosConciliacao] = await Promise.all([
         listarEstoque(filtros, 0),
         listarSaidas(filtros, 0),
         listarCaixas(filtros, 0),
         listarPesagens(filtros, 0),
         listarRecebimentos(),
         listarColetores(),
+        listarConciliacao(),
       ]);
       setEstoque(dadosEstoque.items);
       setSaidas(dadosSaidas.items);
@@ -211,6 +215,7 @@ function PainelDesktop() {
       setPesagens(dadosPesagens.items);
       setRecebimentos(dadosRecebimentos.items);
       setColetores(dadosColetores.items);
+      setDivergencias(dadosConciliacao.items);
       const sessaoAtiva = dadosColetores.items.find((coletor) => coletor.sessao_ativa_id)?.sessao_ativa_id;
       if (sessaoAtiva && aba !== 'inventario' && aba !== 'consulta-inventarios') {
         await capturarLogcat(sessaoAtiva);
@@ -345,7 +350,11 @@ function PainelDesktop() {
         setErro(resposta.erro || 'Falha ao importar estoque.');
         return;
       }
-      setMensagem(`Estoque importado: ${resposta.linhas_importadas ?? 0} linhas.`);
+      const conciliacao = resposta.conciliacao;
+      setMensagem(
+        `Estoque importado: ${resposta.linhas_importadas ?? 0} linhas.` +
+          (conciliacao ? ` Divergências com o esperado: ${conciliacao.divergencias} (veja a aba Divergências).` : ''),
+      );
       await carregar();
     } catch (error) {
       setErro(error instanceof Error ? error.message : 'Falha ao importar estoque.');
@@ -365,10 +374,13 @@ function PainelDesktop() {
             <Search size={18} /> Consulta de inventários
           </button>
           <button className={aba === 'inventario' ? 'active' : ''} onClick={() => setAba('inventario')}>
-            <Boxes size={18} /> Invent?rio
+            <Boxes size={18} /> Inventário
           </button>
           <button className={aba === 'estoque' ? 'active' : ''} onClick={() => setAba('estoque')}>
             <Boxes size={18} /> Estoque
+          </button>
+          <button className={aba === 'divergencias' ? 'active' : ''} onClick={() => setAba('divergencias')}>
+            <AlertTriangle size={18} /> Divergências
           </button>
           <button className={aba === 'saidas' ? 'active' : ''} onClick={() => setAba('saidas')}>
             <Truck size={18} /> Saídas
@@ -497,6 +509,47 @@ function PainelDesktop() {
                     <td>{item.qtd_etiquetas}</td>
                     <td>{formatKg(item.peso_total_kg)} KG</td>
                     <td>{item.leituras}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </Panel>
+        )}
+
+        {aba === 'divergencias' && (
+          <Panel title="Divergências da última importação do WMS" count={divergencias.length}>
+            <table>
+              <thead>
+                <tr>
+                  <th>Produto</th>
+                  <th>Validade</th>
+                  <th>Saldo anterior</th>
+                  <th>Recebido</th>
+                  <th>Conferido na saída</th>
+                  <th>Esperado</th>
+                  <th>WMS</th>
+                  <th>Diferença</th>
+                  <th>Situação</th>
+                </tr>
+              </thead>
+              <tbody>
+                {divergencias.map((item) => (
+                  <tr key={item.id}>
+                    <td>{item.produto_codigo ? `${item.produto_codigo} - ${item.produto_descricao || ''}` : item.produto_descricao || '-'}</td>
+                    <td>{item.validade || '-'}</td>
+                    <td>{formatKg(item.anterior_kg)} KG</td>
+                    <td>{formatKg(item.recebido_kg)} KG</td>
+                    <td>{formatKg(item.conferido_kg)} KG</td>
+                    <td>{formatKg(item.esperado_kg)} KG</td>
+                    <td>{formatKg(item.wms_kg)} KG</td>
+                    <td>{formatKg(item.diferenca_kg)} KG</td>
+                    <td>
+                      {!item.produto_codigo
+                        ? 'Produto da etiqueta não identificado no WMS'
+                        : item.diferenca_kg < 0
+                          ? 'WMS menor que o esperado: saída sem conferência'
+                          : 'WMS maior que o esperado: entrada sem pesagem ou conferência a mais'}
+                    </td>
                   </tr>
                 ))}
               </tbody>
