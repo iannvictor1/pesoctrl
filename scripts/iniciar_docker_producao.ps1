@@ -32,9 +32,13 @@ foreach ($stateFile in @('recebimento_global.json', 'somador_entrega.json')) {
     }
     if (!(Test-Path -LiteralPath $stateFile -PathType Leaf)) { throw "$stateFile precisa ser um arquivo." }
 }
+if (!(Test-Path -LiteralPath 'produtos.xlsx' -PathType Leaf)) {
+    throw "Coloque a planilha de produtos (produtos.xlsx) em $ProjectDir antes de iniciar."
+}
 $composeArgs = @('compose', 'up', '-d', '--wait', '--wait-timeout', '180')
 if ($Build) { $composeArgs += '--build' } else { $composeArgs += '--no-build' }
 & docker @composeArgs
 if ($LASTEXITCODE -ne 0) { throw "Falha ao iniciar PesoCtrl. Consulte docker compose logs --tail 100." }
 & docker compose ps
 Write-Host "PesoCtrl iniciado. Acesse http://IP-DESTE-PC:5174 (ou FRONTEND_PORT do .env)." -ForegroundColor Green
+Write-Host "Inventario pelo celular: https://IP-DESTE-PC:5443/inventario (ou FRONTEND_HTTPS_PORT do .env)." -ForegroundColor Green

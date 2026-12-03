@@ -39,10 +39,15 @@ foreach ($oldName in @("$TaskPrefix-Postgres", "$TaskPrefix-API", "$TaskPrefix-F
     }
 }
 foreach ($service in @('frontend', 'streamlit')) {
-    $port = [int]$compose.services.$service.ports[0].published
-    $rule = "$TaskPrefix-Docker-$service"
-    if (Get-NetFirewallRule -Name $rule -ErrorAction SilentlyContinue) { Remove-NetFirewallRule -Name $rule }
-    New-NetFirewallRule -Name $rule -DisplayName $rule -Direction Inbound -Action Allow -Protocol TCP -LocalPort $port -Profile Any -RemoteAddress LocalSubnet | Out-Null
+    # Regra unica das versoes anteriores; agora ha uma regra por porta.
+    $legacy = "$TaskPrefix-Docker-$service"
+    if (Get-NetFirewallRule -Name $legacy -ErrorAction SilentlyContinue) { Remove-NetFirewallRule -Name $legacy }
+    foreach ($mapping in @($compose.services.$service.ports)) {
+        $port = [int]$mapping.published
+        $rule = "$TaskPrefix-Docker-$service-$($mapping.target)"
+        if (Get-NetFirewallRule -Name $rule -ErrorAction SilentlyContinue) { Remove-NetFirewallRule -Name $rule }
+        New-NetFirewallRule -Name $rule -DisplayName $rule -Direction Inbound -Action Allow -Protocol TCP -LocalPort $port -Profile Any -RemoteAddress LocalSubnet | Out-Null
+    }
 }
 Start-ScheduledTask -TaskName "$TaskPrefix-Docker"
 Write-Host 'Tarefa Docker registrada e disparada. A inicializacao ocorre no login deste usuario.' -ForegroundColor Green

@@ -46,6 +46,12 @@ services:
       - ./impressora_1:/data/impressora_1
       - ./impressora_2:/data/impressora_2
       - ./recebimento_global.json:/data/recebimento_global.json
+      - type: bind
+        source: ./produtos.xlsx
+        target: /data/produtos.xlsx
+        read_only: true
+        bind:
+          create_host_path: false
       - pesoctrl_adb:/root/.android
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/api/health', timeout=5)"]
@@ -61,6 +67,11 @@ services:
     restart: unless-stopped
     ports:
       - "0.0.0.0:${FRONTEND_PORT:-5174}:80"
+      - "0.0.0.0:${FRONTEND_HTTPS_PORT:-5443}:443"
+    environment:
+      HTTPS_IPS: ${HTTPS_IPS:-}
+    volumes:
+      - pesoctrl_certs:/etc/nginx/certs
     depends_on:
       api:
         condition: service_healthy
@@ -94,3 +105,4 @@ volumes:
   pesoctrl_pgdata:
     name: pesoctrl_pesoctrl_pgdata
   pesoctrl_adb:
+  pesoctrl_certs:

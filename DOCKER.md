@@ -18,6 +18,10 @@ Copy-Item .env.example .env
 
 Na primeira instalacao, configure `POSTGRES_PASSWORD` no `.env` antes de
 inicializar o banco. O `.env` fica somente na maquina, fora do Git.
+Copie tambem a planilha de produtos para a pasta do projeto, com o nome
+`produtos.xlsx` (colunas `CODPROD` e `DESCRICAO`). Ela fica fora do Git e das
+imagens, e a API a acessa somente para leitura. Para atualizar os produtos,
+substitua o arquivo; nao precisa reiniciar. Sem ele, o sistema nao inicia.
 Depois, na pasta do projeto:
 
 ```powershell
@@ -51,6 +55,14 @@ Processos iniciados manualmente nas mesmas portas devem ser encerrados antes.
 * API e documentacao: `http://IP-DO-SERVIDOR:5174/docs`
 * Saude (inclui conexao com banco): `http://IP-DO-SERVIDOR:5174/api/health`
 * Controle das impressoras: `http://IP-DO-SERVIDOR:8501`
+* Inventário pelo celular (câmera): `https://IP-DO-SERVIDOR:5443/inventario`
+
+O Nginx também atende em HTTPS (porta `FRONTEND_HTTPS_PORT`, padrão 5443),
+necessário para a câmera do celular. Um certificado autoassinado é gerado na
+primeira inicialização e guardado no volume `pesoctrl_certs`; cada aparelho
+aceita o aviso do navegador uma vez. Informe o IP do servidor em `HTTPS_IPS`
+no `.env` antes da primeira inicialização para incluí-lo no certificado. Para
+gerar outro certificado, remova o volume `pesoctrl_certs` com o frontend parado.
 
 O frontend chama `/api` no mesmo endereco. O Nginx encaminha o IP do cliente
 para os endpoints que identificam coletores pelo IP. A API fica na rede interna
