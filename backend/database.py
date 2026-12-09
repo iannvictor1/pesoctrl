@@ -45,6 +45,8 @@ def ensure_runtime_schema() -> None:
             inventario_columns = {c["name"] for c in inspector.get_columns("inventarios")}
             if "operador_nome" not in inventario_columns:
                 conn.execute(text("ALTER TABLE inventarios ADD COLUMN operador_nome VARCHAR(120)"))
+            if "peso_padrao" not in inventario_columns:
+                conn.execute(text("ALTER TABLE inventarios ADD COLUMN peso_padrao BOOLEAN NOT NULL DEFAULT FALSE"))
         if "inventario_pallets" in tables:
             pallet_columns = {c["name"] for c in inspector.get_columns("inventario_pallets")}
             for name, size in [("unitizador", 120), ("endereco_codigo", 120), ("endereco", 500)]:

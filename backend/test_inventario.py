@@ -84,7 +84,7 @@ class InventarioTest(unittest.TestCase):
                 ensure_runtime_schema()
                 ensure_runtime_schema()
             with engine.connect() as conn:
-                self.assertEqual(tuple(conn.execute(text('SELECT id, status, operador_nome FROM inventarios')).one()), (1, 'encerrado', None))
+                self.assertEqual(tuple(conn.execute(text('SELECT id, status, operador_nome, peso_padrao FROM inventarios')).one()), (1, 'encerrado', None, 0))
         finally:
             engine.dispose()
 
@@ -288,6 +288,41 @@ class InventarioTest(unittest.TestCase):
         self.assertEqual(self.client.post(path2+'/caixas', json={**payload, 'leitura_id': 'e'}).status_code, 200)
         with Session(self.engine) as db:
             self.assertEqual(len(db.scalars(select(InventarioCaixa).where(InventarioCaixa.inventario_id == inv)).all()), 2)
+
+    def test_peso_padrao_nao_pergunta_repetida(self):
+        inv = self.client.post('/api/inventarios', json={'operador_nome': 'Maria Silva', 'peso_padrao': True}).json()
+        self.assertTrue(inv['peso_padrao'])
+        self.assertFalse(self.client.post('/api/inventarios', json={'operador_nome': 'Maria Silva'}).json()['peso_padrao'])
+        path = f"/api/inventarios/{inv['id']}/pallets/{self.novo_pallet(inv['id'])}"
+        payload = dict(codigo='CX-PADRAO', descricao='Produto', validade='2027-01-31', peso_kg='20.000')
+        for leitura in 'abc':
+            resposta = self.client.post(path+'/caixas', json={**payload, 'leitura_id': leitura})
+            self.assertEqual(resposta.status_code, 200, resposta.text)
+        # Reenvio da mesma leitura continua sem duplicar.
+        self.client.post(path+'/caixas', json={**payload, 'leitura_id': 'a'})
+        detalhe = self.client.get(f"/api/inventarios/{inv['id']}").json()
+        self.assertTrue(detalhe['peso_padrao'])
+        self.assertEqual(len(detalhe['pallets'][0]['caixas']), 3)
+        self.assertTrue(self.client.get('/api/inventarios/resumos').json()[1]['peso_padrao'])
+        wb = load_workbook(BytesIO(self.client.get(f"/api/inventarios/{inv['id']}/exportar").content))
+        self.assertEqual((wb['Resumo']['A11'].value, wb['Resumo']['B11'].value), ('Tipo', 'Peso padrão'))
+
+    def test_apagar_inventario(self):
+        inv, pallet, path = self.criar()
+        inv2, pallet2, path2 = self.criar()
+        payload = dict(codigo='CX-APAGAR', descricao='Produto', validade='2027-01-31', peso_kg='10.000')
+        self.client.post(path+'/caixas', json={**payload, 'leitura_id': 'a'})
+        self.client.post(path2+'/caixas', json={**payload, 'leitura_id': 'b'})
+        resposta = self.client.delete(f'/api/inventarios/{inv}')
+        self.assertEqual(resposta.status_code, 200)
+        self.assertEqual((resposta.json()['pallets_apagados'], resposta.json()['caixas_apagadas']), (1, 1))
+        self.assertEqual(self.client.get(f'/api/inventarios/{inv}').status_code, 404)
+        self.assertEqual(self.client.delete(f'/api/inventarios/{inv}').status_code, 404)
+        self.assertEqual(self.client.post(path+'/caixas', json={**payload, 'leitura_id': 'c'}).status_code, 404)
+        # Os outros inventários ficam intactos.
+        self.assertEqual([i['id'] for i in self.client.get('/api/inventarios').json()], [inv2])
+        with Session(self.engine) as db:
+            self.assertEqual([c.inventario_id for c in db.scalars(select(InventarioCaixa))], [inv2])
 
     def test_resumos_pallets_sem_multiplicar_caixas(self):
         inv, pallet, path = self.criar()

@@ -37,6 +37,7 @@ def gerar_planilha(inventario: dict) -> bytes:
         ["Peso total (kg)", peso_total],
         ["Observação", "Posição registrada no momento da exportação."],
         ["Operador", inventario.get("operador_nome") or "Não informado"],
+        ["Tipo", "Peso padrão" if inventario.get("peso_padrao") else "Peso variável"],
     ]:
         linha(resumo, row)
     resumo["B8"].number_format = '#,##0.000'

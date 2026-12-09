@@ -4,6 +4,14 @@ Abra a aba **Inventário** no painel ou acesse `/inventario` no mesmo endereço 
 
 Para criar um inventário, preencha **Nome do operador do novo inventário** e clique em **Criar inventário**. O nome é obrigatório, fica salvo no banco e aparece no inventário, na consulta e na aba Resumo da planilha exportada. Inventários antigos mostram “Não informado”. Reinicie a API após esta atualização para adicionar automaticamente a coluna `operador_nome` ao banco e gere o novo build do frontend.
 
+## Peso padrão
+
+Ao criar o inventário, escolha o **Tipo do novo inventário**: **Peso variável** (padrão) ou **Peso padrão**. No peso padrão, caixas do mesmo produto têm o mesmo peso e, portanto, a mesma etiqueta: cada leitura é gravada direto, sem a pergunta de etiqueta repetida. Nesse modo, cada leitura conta uma caixa, então cuidado para não ler a mesma caixa duas vezes. O tipo não pode ser alterado depois de criado e aparece na seleção, na consulta e na aba Resumo da planilha. Inventários antigos são de peso variável. Reinicie a API após a atualização para adicionar a coluna `peso_padrao` ao banco.
+
+## Apagar inventário
+
+Na **Consulta de inventários**, abra o inventário e clique em **Apagar inventário**. Para confirmar, digite o número do inventário. O inventário é apagado junto com todos os pallets e caixas, sem possibilidade de recuperação; exporte a planilha antes se precisar guardar os dados. Aparelhos que estavam com esse inventário selecionado voltam para a seleção de inventário.
+
 ## Coletor ou celular
 
 No topo da tela, escolha **Coletor (bipador)** ou **Celular (câmera)**. A escolha fica salva no aparelho e o fluxo é o mesmo nos dois modos: unitizador, endereço e caixas, gravados nas mesmas tabelas.

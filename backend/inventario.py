@@ -20,6 +20,7 @@ ENDERECOS = json.loads((Path(__file__).parent / "data" / "enderecos_inventario.j
 
 class InventarioPayload(BaseModel):
     operador_nome: str = Field(min_length=1, max_length=120)
+    peso_padrao: bool = False
 
 
 class PalletPayload(BaseModel):
@@ -74,7 +75,7 @@ def criar(payload: InventarioPayload, db: Session = Depends(get_db)):
     operador_nome = payload.operador_nome.strip()
     if not operador_nome:
         raise HTTPException(422, "Informe o nome do operador do inventário.")
-    row = Inventario(operador_nome=operador_nome)
+    row = Inventario(operador_nome=operador_nome, peso_padrao=payload.peso_padrao)
     db.add(row)
     db.commit()
     return campos(row)
@@ -128,6 +129,17 @@ def exportar(inventario_id: int, db: Session = Depends(get_db)):
     )
 
 
+@router.delete("/{inventario_id}")
+def apagar(inventario_id: int, db: Session = Depends(get_db)):
+    # O bloqueio impede que uma leitura em andamento grave caixas no inventário apagado.
+    row = obter_inventario(db, inventario_id)
+    caixas = db.query(InventarioCaixa).filter(InventarioCaixa.inventario_id == inventario_id).delete(synchronize_session=False)
+    pallets = db.query(InventarioPallet).filter(InventarioPallet.inventario_id == inventario_id).delete(synchronize_session=False)
+    db.delete(row)
+    db.commit()
+    return {"ok": True, "id": inventario_id, "pallets_apagados": pallets, "caixas_apagadas": caixas}
+
+
 @router.post("/{inventario_id}/encerrar")
 def encerrar(inventario_id: int, db: Session = Depends(get_db)):
     row = obter_inventario(db, inventario_id, True)
@@ -176,7 +188,7 @@ def encerrar_pallet(inventario_id: int, pallet_id: int, db: Session = Depends(ge
 
 @router.post("/{inventario_id}/pallets/{pallet_id}/caixas")
 def adicionar(inventario_id: int, pallet_id: int, payload: LeituraPayload, db: Session = Depends(get_db)):
-    obter_inventario(db, inventario_id, True)
+    inventario = obter_inventario(db, inventario_id, True)
     pallet = obter_pallet(db, inventario_id, pallet_id)
     if not pallet.unitizador or not pallet.endereco_codigo:
         raise HTTPException(409, "Bipe o unitizador e o endereço antes de registrar caixas.")
@@ -189,7 +201,8 @@ def adicionar(inventario_id: int, pallet_id: int, payload: LeituraPayload, db: S
             if existente.codigo != codigo or existente.pallet_id != pallet_id:
                 raise HTTPException(409, "Identificador de leitura já utilizado para outra caixa.")
             return campos(existente)
-    if not payload.confirmar_repetida:
+    # No inventário de peso padrão caixas iguais têm a mesma etiqueta: não há o que confirmar.
+    if not payload.confirmar_repetida and not inventario.peso_padrao:
         anteriores = db.scalars(select(InventarioCaixa).where(InventarioCaixa.inventario_id == inventario_id, InventarioCaixa.codigo == codigo).order_by(InventarioCaixa.id)).all()
         if anteriores:
             ultima = anteriores[-1]

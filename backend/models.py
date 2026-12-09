@@ -1,7 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint, false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.database import Base
@@ -11,6 +11,8 @@ class Inventario(Base):
     __tablename__ = "inventarios"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     operador_nome: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    # Peso padrão: caixas do mesmo produto têm o mesmo peso e, portanto, a mesma etiqueta.
+    peso_padrao: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     inicio: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
     fim: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="aberto")

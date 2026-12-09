@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, ArrowUpRight, Boxes, ClipboardList, Download, Package, RefreshCw, Search, Smartphone, Weight } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, Boxes, ClipboardList, Download, Package, Trash2, RefreshCw, Search, Smartphone, Weight } from 'lucide-react';
 import { request, exportarInventario } from './api';
 
-type Resumo = { id: number; operador_nome: string | null; status: string; inicio: string; fim: string | null; total_pallets: number; total_caixas: number; peso_total_kg: number | string };
+type Resumo = { id: number; operador_nome: string | null; peso_padrao: boolean; status: string; inicio: string; fim: string | null; total_pallets: number; total_caixas: number; peso_total_kg: number | string };
 type Caixa = { id: number; codigo: string; descricao: string; validade: string; peso_kg: number | string; coletor_nome: string | null; data_hora: string };
 type Pallet = { unitizador: string | null; endereco: string | null; id: number; status: string; inicio: string; fim: string | null; caixas: Caixa[] };
 type Detalhe = Omit<Resumo, 'total_pallets' | 'total_caixas' | 'peso_total_kg'> & { pallets: Pallet[] };
@@ -21,6 +21,22 @@ export default function ConsultaInventarios() {
   const [versao, setVersao] = useState(0);
   const [exportando, setExportando] = useState(false);
   const [exportacao, setExportacao] = useState('');
+  const [apagando, setApagando] = useState(false);
+  const [aviso, setAviso] = useState('');
+
+  async function apagarInventario() {
+    if (!id || !detalhe || apagando) return;
+    const resposta = window.prompt(`Apagar o inventário ${id} com ${detalhe.pallets.length} pallet(s) e ${caixas.length} caixa(s)? Esta ação não pode ser desfeita.\n\nPara confirmar, digite o número do inventário (${id}):`);
+    if (resposta === null) return;
+    if (resposta.trim() !== String(id)) { setExportacao('Número digitado não confere. Nada foi apagado.'); return; }
+    setApagando(true); setExportacao('');
+    try {
+      await request(`/api/inventarios/${id}`, {}, { method: 'DELETE' });
+      setAviso(`Inventário ${id} apagado.`);
+      abrir(null);
+    } catch (e) { setExportacao(e instanceof Error ? e.message : 'Falha ao apagar o inventário.'); }
+    finally { setApagando(false); }
+  }
 
   async function baixarPlanilha() {
     if (!id || exportando) return;
@@ -58,16 +74,17 @@ export default function ConsultaInventarios() {
 
   const filtrados = lista.filter(i => (status === 'todos' || i.status === status) && `inventário ${i.id}`.includes(busca.trim().toLowerCase()));
   const caixas = detalhe?.pallets.flatMap(p => p.caixas) ?? [];
-  function abrir(numero: number | null) { setDetalhe(null); setId(numero); }
+  function abrir(numero: number | null) { setDetalhe(null); setId(numero); if (numero) setAviso(''); }
   return <section className="inventory inv-workspace inv-consult">
     <header className="inv-header"><div className="inv-title"><span className="inv-title-icon"><ClipboardList size={26} /></span><div><span className="inv-eyebrow">CONSULTA DE ESTOQUE</span><h2>{id ? `Inventário ${id}` : 'Consulta de inventários'}</h2></div></div><div className="inv-sync"><span>{atualizacao ? `Atualizado às ${atualizacao}` : 'Carregando…'}</span><button disabled={carregando} aria-label="Atualizar consulta" onClick={() => setVersao(n => n + 1)}><RefreshCw size={18} /></button></div></header>
-    {id ? <div className="inv-export-toolbar"><button className="inv-back" disabled={exportando} onClick={() => { setExportacao(''); abrir(null); }}><ArrowLeft size={18} />Todos os inventários</button><button className="inv-create" disabled={!detalhe || exportando} onClick={baixarPlanilha}><Download size={18} />{exportando ? 'Gerando planilha…' : 'Exportar planilha (.xlsx)'}</button></div> : <p>Selecione um quadro para consultar os pallets e as caixas do inventário.</p>}
+    {id ? <div className="inv-export-toolbar"><button className="inv-back" disabled={exportando || apagando} onClick={() => { setExportacao(''); abrir(null); }}><ArrowLeft size={18} />Todos os inventários</button><div className="inv-export-actions"><button className="inv-delete" disabled={!detalhe || exportando || apagando} onClick={apagarInventario}><Trash2 size={18} />{apagando ? 'Apagando…' : 'Apagar inventário'}</button><button className="inv-create" disabled={!detalhe || exportando || apagando} onClick={baixarPlanilha}><Download size={18} />{exportando ? 'Gerando planilha…' : 'Exportar planilha (.xlsx)'}</button></div></div> : <p>Selecione um quadro para consultar os pallets e as caixas do inventário.</p>}
     {id && exportacao && <p role="status">{exportacao}</p>}
+    {!id && aviso && <p role="status">{aviso}</p>}
     {erro && <div className="alert" role="alert">{erro}</div>}
     {!id && <>
       <div className="inv-query-filters"><label><span><Search size={15} />Buscar inventário</span><input value={busca} onChange={e => setBusca(e.target.value)} placeholder="Ex.: 3" /></label><label>Status<select value={status} onChange={e => setStatus(e.target.value)}><option value="todos">Todos os status</option><option value="aberto">Abertos</option><option value="encerrado">Encerrados</option></select></label></div>
       <div className="inv-query-grid">{filtrados.map(i => <button className="inv-summary-card" key={i.id} onClick={() => abrir(i.id)} aria-label={`Abrir inventário ${i.id}`}>
-        <div className="inv-summary-heading"><span className="inv-summary-icon"><ClipboardList size={23} /></span><span className={`inv-badge ${i.status}`}>{i.status === 'aberto' ? 'Aberto' : 'Encerrado'}</span></div>
+        <div className="inv-summary-heading"><span className="inv-summary-icon"><ClipboardList size={23} /></span><span className="inv-summary-badges">{i.peso_padrao && <span className="inv-badge">Peso padrão</span>}<span className={`inv-badge ${i.status}`}>{i.status === 'aberto' ? 'Aberto' : 'Encerrado'}</span></span></div>
         <h3>Inventário {i.id}</h3><span className="inv-card-date">Iniciado em {data(i.inicio)}</span>
         <span className="inv-card-date">Operador: {i.operador_nome || 'Não informado'}</span>
         <div className="inv-summary-counts"><span><Boxes size={17} /><strong>{i.total_pallets}</strong> pallets</span><span><Package size={17} /><strong>{i.total_caixas}</strong> caixas</span></div>
@@ -78,7 +95,7 @@ export default function ConsultaInventarios() {
     </>}
     {id && !detalhe && !erro && <div className="inv-empty">Carregando detalhes…</div>}
     {id && detalhe && <>
-      <p>Operador: <strong>{detalhe.operador_nome || 'Não informado'}</strong></p>
+      <p>Operador: <strong>{detalhe.operador_nome || 'Não informado'}</strong> · Tipo: <strong>{detalhe.peso_padrao ? 'Peso padrão' : 'Peso variável'}</strong></p>
       <div className="inv-detail-meta"><span className={`inv-badge ${detalhe.status}`}>{detalhe.status === 'aberto' ? 'Aberto' : 'Encerrado'}</span><span>Início: {data(detalhe.inicio)}</span>{detalhe.fim && <span>Encerramento: {data(detalhe.fim)}</span>}</div>
       <div className="inv-stats inv-query-stats"><article><Boxes size={22} /><div><span>Pallets</span><strong>{detalhe.pallets.length}</strong></div></article><article><Package size={22} /><div><span>Caixas</span><strong>{caixas.length}</strong></div></article><article><Weight size={22} /><div><span>Peso total</span><strong>{kg(caixas.reduce((s, c) => s + Number(c.peso_kg), 0))} <small>kg</small></strong></div></article></div>
       <div className="inv-section-heading"><Boxes size={20} /><h3>Pallets deste inventário</h3><span className="inv-caption">Abra um pallet para ver suas caixas</span></div>

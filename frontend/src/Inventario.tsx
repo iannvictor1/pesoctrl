@@ -7,7 +7,7 @@ const CameraScanner = lazy(() => import('./CameraScanner'));
 
 type Caixa = { coletor_nome?: string; id: number; codigo: string; descricao: string; validade: string; peso_kg: number | string };
 type Pallet = { id: number; status: string; unitizador: string | null; endereco: string | null; endereco_codigo: string | null; caixas: Caixa[] };
-type Inventario = { id: number; operador_nome: string | null; status: string; pallets: Pallet[] };
+type Inventario = { id: number; operador_nome: string | null; peso_padrao: boolean; status: string; pallets: Pallet[] };
 type Modo = 'coletor' | 'celular';
 type LeituraCamera = 'unitizador' | 'endereco' | 'caixa';
 type Envio = { destino: string; payload: Record<string, unknown>; codigo: string; leituraId: string; inventarioId: number; palletId: number };
@@ -29,6 +29,7 @@ export default function InventarioTab() {
   const [sincronizacao, setSincronizacao] = useState('');
   const [lista, setLista] = useState<Inventario[]>([]);
   const [operadorNome, setOperadorNome] = useState('');
+  const [pesoPadrao, setPesoPadrao] = useState(false);
   const [atual, setAtual] = useState<Inventario | null>(null);
   const [palletId, setPalletId] = useState<number | null>(null);
   const [codigo, setCodigo] = useState('');
@@ -63,7 +64,9 @@ export default function InventarioTab() {
     const numero = ++requisicao.current;
     const versao = revisao.current;
     const items = await request<Inventario[]>('/api/inventarios');
-    const selecionado = id ?? selecao.current.inventario;
+    // Inventário apagado na consulta: o aparelho volta a não ter inventário selecionado.
+    let selecionado = id ?? selecao.current.inventario;
+    if (selecionado && !items.some(i => i.id === selecionado)) selecionado = null;
     const detalhe = selecionado ? await request<Inventario>(`/api/inventarios/${selecionado}`) : null;
     if (numero !== requisicao.current || (automatico && (versao !== revisao.current || operando.current))) return;
     setLista(items);
@@ -200,11 +203,12 @@ export default function InventarioTab() {
         <div className="inv-section-heading"><span className="inv-step">1</span><h3>Escolha o inventário</h3>{atual && <span className={`inv-badge ${atual.status}`}>{atual.status === 'aberto' ? 'Aberto' : 'Encerrado'}</span>}</div>
         <label><span className="inv-label">Inventário de trabalho</span><select disabled={bloqueado} value={atual?.id ?? ''} onChange={e => acao(() => carregar(Number(e.target.value) || undefined))}>
           <option value="" disabled>{lista.length ? 'Selecione um inventário' : 'Crie seu primeiro inventário'}</option>
-          {lista.map(i => <option key={i.id} value={i.id}>Inventário {i.id} — {i.status}</option>)}
+          {lista.map(i => <option key={i.id} value={i.id}>Inventário {i.id} — {i.status}{i.peso_padrao ? ' · peso padrão' : ''}</option>)}
         </select></label>
-        {atual && <p className="inv-hint">Operador: <strong>{atual.operador_nome || 'Não informado'}</strong></p>}
+        {atual && <p className="inv-hint">Operador: <strong>{atual.operador_nome || 'Não informado'}</strong> · Tipo: <strong>{atual.peso_padrao ? 'Peso padrão' : 'Peso variável'}</strong>{atual.peso_padrao && ' (etiquetas iguais são registradas sem pedir confirmação)'}</p>}
         <label>Nome do operador do novo inventário (obrigatório)<input value={operadorNome} maxLength={120} required disabled={bloqueado} onChange={e => setOperadorNome(e.target.value)} placeholder="Digite o nome de quem fará o inventário" /></label>
-        <div className="inv-button-pair"><button className="inv-create" disabled={bloqueado || !operadorNome.trim()} onClick={() => acao(async () => { const novo = await post<Inventario>('', { operador_nome: operadorNome.trim() }); setOperadorNome(''); await carregar(novo.id); })}><Plus size={17} />Criar inventário</button><button className="inv-close" disabled={bloqueado || atual?.status !== 'aberto'} onClick={() => acao(async () => { await post(`/${atual!.id}/encerrar`); await carregar(atual!.id); })}><Square size={14} />Encerrar inventário</button></div>
+        <label>Tipo do novo inventário<select value={pesoPadrao ? 'padrao' : 'variavel'} disabled={bloqueado} onChange={e => setPesoPadrao(e.target.value === 'padrao')}><option value="variavel">Peso variável (pede confirmação em etiqueta repetida)</option><option value="padrao">Peso padrão (caixas iguais com o mesmo peso)</option></select></label>
+        <div className="inv-button-pair"><button className="inv-create" disabled={bloqueado || !operadorNome.trim()} onClick={() => acao(async () => { const novo = await post<Inventario>('', { operador_nome: operadorNome.trim(), peso_padrao: pesoPadrao }); setOperadorNome(''); setPesoPadrao(false); await carregar(novo.id); })}><Plus size={17} />Criar inventário</button><button className="inv-close" disabled={bloqueado || atual?.status !== 'aberto'} onClick={() => acao(async () => { await post(`/${atual!.id}/encerrar`); await carregar(atual!.id); })}><Square size={14} />Encerrar inventário</button></div>
       </section>
       <section className="inv-card inv-selection">
         <div className="inv-section-heading"><span className="inv-step">2</span><h3>{verbo} o unitizador</h3>{pallet && <span className={`inv-badge ${pallet.status}`}>{pallet.status === 'aberto' ? 'Aberto' : 'Encerrado'}</span>}</div>
