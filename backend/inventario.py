@@ -150,6 +150,17 @@ def encerrar(inventario_id: int, db: Session = Depends(get_db)):
     return campos(row)
 
 
+@router.post("/{inventario_id}/reabrir")
+def reabrir(inventario_id: int, db: Session = Depends(get_db)):
+    row = obter_inventario(db, inventario_id)
+    if row.status == "aberto":
+        raise HTTPException(409, "Este inventário já está aberto.")
+    # Os pallets continuam encerrados: novas caixas entram em um novo pallet (unitizador e endereço).
+    row.status, row.fim = "aberto", None
+    db.commit()
+    return campos(row)
+
+
 @router.post("/{inventario_id}/pallets")
 def criar_pallet(inventario_id: int, payload: PalletPayload, db: Session = Depends(get_db)):
     obter_inventario(db, inventario_id, True)

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { ApiError, request } from './api';
 import { cameraDisponivel, enderecoHttps } from './camera';
-import { Barcode, Boxes, Camera, CheckCircle2, ChevronRight, ClipboardList, Package, Plus, RefreshCw, Smartphone, Square, Weight } from 'lucide-react';
+import { Barcode, Boxes, Camera, CheckCircle2, ChevronRight, ClipboardList, Package, Plus, RefreshCw, RotateCcw, Smartphone, Square, Weight } from 'lucide-react';
 
 const CameraScanner = lazy(() => import('./CameraScanner'));
 
@@ -182,7 +182,7 @@ export default function InventarioTab() {
 
   const todas = atual?.pallets.flatMap(p => p.caixas) ?? [];
   const pesoPallet = pallet?.caixas.reduce((s, c) => s + Number(c.peso_kg), 0) ?? 0;
-  const orientacao = !atual ? 'Selecione ou crie um inventário para começar.' : atual.status !== 'aberto' ? 'Inventário encerrado. Os registros estão disponíveis para consulta.' : !pallet ? `${verbo} o unitizador para criar um pallet.` : pallet.status !== 'aberto' ? 'Pallet encerrado. Selecione um pallet aberto para continuar.' : !pallet.endereco_codigo ? `${verbo} o endereço para liberar a leitura das caixas.` : !pallet.unitizador ? `Pallet antigo sem unitizador. ${verbo} um unitizador para criar um novo pallet.` : celular ? 'Toque em “Ler caixas com a câmera” e aponte para cada etiqueta.' : 'Toque no campo abaixo e bipe a etiqueta.';
+  const orientacao = !atual ? 'Selecione ou crie um inventário para começar.' : atual.status !== 'aberto' ? 'Inventário encerrado. Os registros estão disponíveis para consulta; use “Reabrir inventário” para registrar mais caixas.' : !pallet ? `${verbo} o unitizador para criar um pallet.` : pallet.status !== 'aberto' ? 'Pallet encerrado. Selecione um pallet aberto para continuar.' : !pallet.endereco_codigo ? `${verbo} o endereço para liberar a leitura das caixas.` : !pallet.unitizador ? `Pallet antigo sem unitizador. ${verbo} um unitizador para criar um novo pallet.` : celular ? 'Toque em “Ler caixas com a câmera” e aponte para cada etiqueta.' : 'Toque no campo abaixo e bipe a etiqueta.';
   const feedbackCamera = camera !== 'caixa' ? erro : falhas.length ? `${falhas.length} leitura(s) não confirmada(s). Última: ${falhas[falhas.length - 1].mensagem}` : pendentes ? `Salvando ${pendentes} leitura(s)…` : mensagem;
   return <section className="inventory inv-workspace">
     <header className="inv-header">
@@ -208,7 +208,9 @@ export default function InventarioTab() {
         {atual && <p className="inv-hint">Operador: <strong>{atual.operador_nome || 'Não informado'}</strong> · Tipo: <strong>{atual.peso_padrao ? 'Peso padrão' : 'Peso variável'}</strong>{atual.peso_padrao && ' (etiquetas iguais são registradas sem pedir confirmação)'}</p>}
         <label>Nome do operador do novo inventário (obrigatório)<input value={operadorNome} maxLength={120} required disabled={bloqueado} onChange={e => setOperadorNome(e.target.value)} placeholder="Digite o nome de quem fará o inventário" /></label>
         <label>Tipo do novo inventário<select value={pesoPadrao ? 'padrao' : 'variavel'} disabled={bloqueado} onChange={e => setPesoPadrao(e.target.value === 'padrao')}><option value="variavel">Peso variável (pede confirmação em etiqueta repetida)</option><option value="padrao">Peso padrão (caixas iguais com o mesmo peso)</option></select></label>
-        <div className="inv-button-pair"><button className="inv-create" disabled={bloqueado || !operadorNome.trim()} onClick={() => acao(async () => { const novo = await post<Inventario>('', { operador_nome: operadorNome.trim(), peso_padrao: pesoPadrao }); setOperadorNome(''); setPesoPadrao(false); await carregar(novo.id); })}><Plus size={17} />Criar inventário</button><button className="inv-close" disabled={bloqueado || atual?.status !== 'aberto'} onClick={() => acao(async () => { await post(`/${atual!.id}/encerrar`); await carregar(atual!.id); })}><Square size={14} />Encerrar inventário</button></div>
+        <div className="inv-button-pair"><button className="inv-create" disabled={bloqueado || !operadorNome.trim()} onClick={() => acao(async () => { const novo = await post<Inventario>('', { operador_nome: operadorNome.trim(), peso_padrao: pesoPadrao }); setOperadorNome(''); setPesoPadrao(false); await carregar(novo.id); })}><Plus size={17} />Criar inventário</button>{atual?.status === 'encerrado'
+          ? <button className="inv-close" disabled={bloqueado} onClick={() => { if (window.confirm(`Reabrir o inventário ${atual.id}? As caixas já registradas são mantidas e novas caixas entram em um novo pallet.`)) void acao(async () => { await post(`/${atual.id}/reabrir`); await carregar(atual.id); setMensagem(`Inventário ${atual.id} reaberto. ${verbo} o unitizador para criar um pallet.`); if (celular) setCamera('unitizador'); }); }}><RotateCcw size={15} />Reabrir inventário</button>
+          : <button className="inv-close" disabled={bloqueado || atual?.status !== 'aberto'} onClick={() => acao(async () => { await post(`/${atual!.id}/encerrar`); await carregar(atual!.id); })}><Square size={14} />Encerrar inventário</button>}</div>
       </section>
       <section className="inv-card inv-selection">
         <div className="inv-section-heading"><span className="inv-step">2</span><h3>{verbo} o unitizador</h3>{pallet && <span className={`inv-badge ${pallet.status}`}>{pallet.status === 'aberto' ? 'Aberto' : 'Encerrado'}</span>}</div>

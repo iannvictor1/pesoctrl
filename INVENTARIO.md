@@ -8,6 +8,10 @@ Para criar um inventário, preencha **Nome do operador do novo inventário** e c
 
 Ao criar o inventário, escolha o **Tipo do novo inventário**: **Peso variável** (padrão) ou **Peso padrão**. No peso padrão, caixas do mesmo produto têm o mesmo peso e, portanto, a mesma etiqueta: cada leitura é gravada direto, sem a pergunta de etiqueta repetida. Nesse modo, cada leitura conta uma caixa, então cuidado para não ler a mesma caixa duas vezes. O tipo não pode ser alterado depois de criado e aparece na seleção, na consulta e na aba Resumo da planilha. Inventários antigos são de peso variável. Reinicie a API após a atualização para adicionar a coluna `peso_padrao` ao banco.
 
+## Reabrir inventário
+
+Um inventário encerrado pode ser reaberto na aba **Inventário**: selecione-o e toque em **Reabrir inventário** (no lugar de **Encerrar inventário**). As caixas já registradas são mantidas. Os pallets antigos continuam encerrados; para registrar novas caixas, bipe o unitizador e o endereço para criar um novo pallet. Etiquetas já lidas antes do encerramento continuam valendo para a confirmação de etiqueta repetida. Ao reabrir, a data de encerramento é limpa e passa a ser a do novo encerramento.
+
 ## Apagar inventário
 
 Na **Consulta de inventários**, abra o inventário e clique em **Apagar inventário**. Para confirmar, digite o número do inventário. O inventário é apagado junto com todos os pallets e caixas, sem possibilidade de recuperação; exporte a planilha antes se precisar guardar os dados. Aparelhos que estavam com esse inventário selecionado voltam para a seleção de inventário.

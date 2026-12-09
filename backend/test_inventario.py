@@ -198,6 +198,27 @@ class InventarioTest(unittest.TestCase):
         self.assertEqual(self.client.post(f'/api/inventarios/{inv}/pallets', json={'unitizador': '001'}).status_code, 409)
         self.assertEqual(len(self.client.get(f'/api/inventarios/{inv2}').json()['pallets'][0]['caixas']), 1)
 
+    def test_reabrir_inventario(self):
+        inv, pallet, path = self.criar()
+        payload = dict(codigo='CX-REABRIR', descricao='Produto', validade='2027-01-31', peso_kg='10.000')
+        self.assertEqual(self.client.post(path+'/caixas', json={**payload, 'leitura_id': 'a'}).status_code, 200)
+        self.assertEqual(self.client.post(f'/api/inventarios/{inv}/reabrir').status_code, 409)
+        self.client.post(path+'/encerrar')
+        self.assertEqual(self.client.post(f'/api/inventarios/{inv}/encerrar').status_code, 200)
+        self.assertEqual(self.client.post(f'/api/inventarios/{inv}/pallets', json={'unitizador': '001'}).status_code, 409)
+        reaberto = self.client.post(f'/api/inventarios/{inv}/reabrir')
+        self.assertEqual(reaberto.status_code, 200)
+        self.assertEqual((reaberto.json()['status'], reaberto.json()['fim']), ('aberto', None))
+        self.assertEqual(self.client.post(f'/api/inventarios/{inv+999}/reabrir').status_code, 404)
+        # O pallet antigo segue encerrado; as novas caixas vão para um novo pallet.
+        self.assertEqual(self.client.post(path+'/caixas', json={**payload, 'leitura_id': 'b'}).status_code, 409)
+        novo = f'/api/inventarios/{inv}/pallets/{self.novo_pallet(inv)}'
+        # A caixa de antes do encerramento continua valendo para a etiqueta repetida.
+        self.assertEqual(self.client.post(novo+'/caixas', json={**payload, 'leitura_id': 'c'}).json()['detail']['tipo'], 'codigo_repetido')
+        self.assertEqual(self.client.post(novo+'/caixas', json={**payload, 'leitura_id': 'c', 'confirmar_repetida': True}).status_code, 200)
+        detalhe = self.client.get(f'/api/inventarios/{inv}').json()
+        self.assertEqual([len(p['caixas']) for p in detalhe['pallets']], [1, 1])
+
     def test_etiqueta_automatica_e_dados_invalidos(self):
         inv, pallet, path = self.criar()
         with Session(self.engine) as db:
