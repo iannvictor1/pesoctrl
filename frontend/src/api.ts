@@ -13,7 +13,10 @@ export async function exportarInventario(id: number): Promise<void> {
   const url = URL.createObjectURL(await response.blob());
   const link = document.createElement('a');
   link.href = url;
-  link.download = `inventario_${id}.xlsx`;
+  const disposition = response.headers.get('Content-Disposition') || '';
+  const encoded = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+  const fallback = disposition.match(/filename="([^"]+)"/i);
+  link.download = encoded ? decodeURIComponent(encoded[1]) : fallback?.[1] || `inventario_${id}.xlsx`;
   document.body.appendChild(link);
   link.click();
   link.remove();
@@ -55,6 +58,12 @@ export type Lista<T> = {
   total: number;
   items: T[];
 };
+
+export type ProdutoInventario = { codigo: string | null; descricao: string };
+
+export function descricaoInventario(produtos: ProdutoInventario[] = []): string {
+  return produtos.map(p => [p.codigo, p.descricao].filter(Boolean).join(' - ')).join(' · ') || 'Sem produtos registrados';
+}
 
 export type Recebimento = {
   id: number;

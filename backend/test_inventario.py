@@ -2,6 +2,7 @@ import unittest
 import os
 import uuid
 from io import BytesIO
+from urllib.parse import unquote
 from openpyxl import load_workbook
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
@@ -378,7 +379,8 @@ class InventarioTest(unittest.TestCase):
         self.client.post(f'/api/inventarios/{inv}/encerrar')
         response = self.client.get(f'/api/inventarios/{inv}/exportar')
         self.assertEqual(response.status_code, 200)
-        self.assertIn(f'inventario_{inv}.xlsx', response.headers['content-disposition'])
+        nome = unquote(response.headers['content-disposition'].split("filename*=UTF-8''")[1])
+        self.assertEqual(nome, f'inventario_{inv} - =PRODUTO - 3600 - Costela cordeiro.xlsx')
         wb = load_workbook(BytesIO(response.content))
         self.assertEqual(wb.sheetnames, ['Resumo', 'Pallets', 'Caixas'])
         self.assertEqual(wb['Resumo']['B2'].value, 'encerrado')
@@ -408,6 +410,21 @@ class InventarioTest(unittest.TestCase):
         self.assertEqual(wb['Resumo']['B8'].value, 0)
         self.assertEqual(wb['Caixas'].max_row, 1)
         self.assertEqual(self.client.get('/api/inventarios/999999/exportar').status_code, 404)
+
+    def test_descricao_e_nome_do_inventario(self):
+        inv, pallet, path = self.criar()
+        vazio = self.client.post('/api/inventarios', json={'operador_nome': 'Maria Silva'}).json()['id']
+        for codigo in ['02000000000036003715.0015270109', '02000000000036003716.0015270109']:
+            self.assertEqual(self.client.post(path + '/caixas', json={'codigo': codigo}).status_code, 200)
+        esperado = [{'codigo': '3600', 'descricao': 'Costela cordeiro'}]
+        for rota in ['/api/inventarios', '/api/inventarios/resumos']:
+            inventarios = {i['id']: i for i in self.client.get(rota).json()}
+            self.assertEqual(inventarios[inv]['produtos'], esperado)
+            self.assertEqual(inventarios[vazio]['produtos'], [])
+        self.assertEqual(self.client.get(f'/api/inventarios/{inv}').json()['produtos'], esperado)
+        response = self.client.get(f'/api/inventarios/{inv}/exportar')
+        nome = unquote(response.headers['content-disposition'].split("filename*=UTF-8''")[1])
+        self.assertEqual(nome, f'inventario_{inv} - 3600 - Costela cordeiro.xlsx')
 
 
 if __name__ == '__main__':

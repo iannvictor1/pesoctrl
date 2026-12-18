@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { ApiError, request } from './api';
+import { ApiError, request, descricaoInventario, type ProdutoInventario } from './api';
 import { cameraDisponivel, enderecoHttps } from './camera';
 import { Barcode, Boxes, Camera, CheckCircle2, ChevronRight, ClipboardList, Package, Plus, RefreshCw, RotateCcw, Smartphone, Square, Weight } from 'lucide-react';
 
@@ -7,7 +7,7 @@ const CameraScanner = lazy(() => import('./CameraScanner'));
 
 type Caixa = { coletor_nome?: string; id: number; codigo: string; descricao: string; validade: string; peso_kg: number | string };
 type Pallet = { id: number; status: string; unitizador: string | null; endereco: string | null; endereco_codigo: string | null; caixas: Caixa[] };
-type Inventario = { id: number; operador_nome: string | null; peso_padrao: boolean; status: string; pallets: Pallet[] };
+type Inventario = { id: number; produtos: ProdutoInventario[]; operador_nome: string | null; peso_padrao: boolean; status: string; pallets: Pallet[] };
 type Modo = 'coletor' | 'celular';
 type LeituraCamera = 'unitizador' | 'endereco' | 'caixa';
 type Envio = { destino: string; payload: Record<string, unknown>; codigo: string; leituraId: string; inventarioId: number; palletId: number };
@@ -203,8 +203,9 @@ export default function InventarioTab() {
         <div className="inv-section-heading"><span className="inv-step">1</span><h3>Escolha o inventário</h3>{atual && <span className={`inv-badge ${atual.status}`}>{atual.status === 'aberto' ? 'Aberto' : 'Encerrado'}</span>}</div>
         <label><span className="inv-label">Inventário de trabalho</span><select disabled={bloqueado} value={atual?.id ?? ''} onChange={e => acao(() => carregar(Number(e.target.value) || undefined))}>
           <option value="" disabled>{lista.length ? 'Selecione um inventário' : 'Crie seu primeiro inventário'}</option>
-          {lista.map(i => <option key={i.id} value={i.id}>Inventário {i.id} — {i.status}{i.peso_padrao ? ' · peso padrão' : ''}</option>)}
+          {lista.map(i => <option key={i.id} value={i.id}>Inventário {i.id} — {descricaoInventario(i.produtos)} · {i.status}{i.peso_padrao ? ' · peso padrão' : ''}</option>)}
         </select></label>
+        {atual && <span className="inv-product-description">{descricaoInventario(atual.produtos)}</span>}
         {atual && <p className="inv-hint">Operador: <strong>{atual.operador_nome || 'Não informado'}</strong> · Tipo: <strong>{atual.peso_padrao ? 'Peso padrão' : 'Peso variável'}</strong>{atual.peso_padrao && ' (etiquetas iguais são registradas sem pedir confirmação)'}</p>}
         <label>Nome do operador do novo inventário (obrigatório)<input value={operadorNome} maxLength={120} required disabled={bloqueado} onChange={e => setOperadorNome(e.target.value)} placeholder="Digite o nome de quem fará o inventário" /></label>
         <label>Tipo do novo inventário<select value={pesoPadrao ? 'padrao' : 'variavel'} disabled={bloqueado} onChange={e => setPesoPadrao(e.target.value === 'padrao')}><option value="variavel">Peso variável (pede confirmação em etiqueta repetida)</option><option value="padrao">Peso padrão (caixas iguais com o mesmo peso)</option></select></label>

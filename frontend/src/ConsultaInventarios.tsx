@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, ArrowUpRight, Boxes, ClipboardList, Download, Package, Trash2, RefreshCw, Search, Smartphone, Weight } from 'lucide-react';
-import { request, exportarInventario } from './api';
+import { request, exportarInventario, descricaoInventario, type ProdutoInventario } from './api';
 
-type Resumo = { id: number; operador_nome: string | null; peso_padrao: boolean; status: string; inicio: string; fim: string | null; total_pallets: number; total_caixas: number; peso_total_kg: number | string };
+type Resumo = { id: number; produtos: ProdutoInventario[]; operador_nome: string | null; peso_padrao: boolean; status: string; inicio: string; fim: string | null; total_pallets: number; total_caixas: number; peso_total_kg: number | string };
 type Caixa = { id: number; codigo: string; descricao: string; validade: string; peso_kg: number | string; coletor_nome: string | null; data_hora: string };
 type Pallet = { unitizador: string | null; endereco: string | null; id: number; status: string; inicio: string; fim: string | null; caixas: Caixa[] };
 type Detalhe = Omit<Resumo, 'total_pallets' | 'total_caixas' | 'peso_total_kg'> & { pallets: Pallet[] };
@@ -72,7 +72,8 @@ export default function ConsultaInventarios() {
     return () => { controller.abort(); window.clearInterval(timer); };
   }, [id, versao]);
 
-  const filtrados = lista.filter(i => (status === 'todos' || i.status === status) && `inventário ${i.id}`.includes(busca.trim().toLowerCase()));
+  const normalizar = (texto: string) => texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const filtrados = lista.filter(i => (status === 'todos' || i.status === status) && normalizar(`inventário ${i.id} ${descricaoInventario(i.produtos)}`).includes(normalizar(busca.trim())));
   const caixas = detalhe?.pallets.flatMap(p => p.caixas) ?? [];
   function abrir(numero: number | null) { setDetalhe(null); setId(numero); if (numero) setAviso(''); }
   return <section className="inventory inv-workspace inv-consult">
@@ -82,19 +83,20 @@ export default function ConsultaInventarios() {
     {!id && aviso && <p role="status">{aviso}</p>}
     {erro && <div className="alert" role="alert">{erro}</div>}
     {!id && <>
-      <div className="inv-query-filters"><label><span><Search size={15} />Buscar inventário</span><input value={busca} onChange={e => setBusca(e.target.value)} placeholder="Ex.: 3" /></label><label>Status<select value={status} onChange={e => setStatus(e.target.value)}><option value="todos">Todos os status</option><option value="aberto">Abertos</option><option value="encerrado">Encerrados</option></select></label></div>
+      <div className="inv-query-filters"><label><span><Search size={15} />Buscar inventário</span><input value={busca} onChange={e => setBusca(e.target.value)} placeholder="Número, código ou nome do produto" /></label><label>Status<select value={status} onChange={e => setStatus(e.target.value)}><option value="todos">Todos os status</option><option value="aberto">Abertos</option><option value="encerrado">Encerrados</option></select></label></div>
       <div className="inv-query-grid">{filtrados.map(i => <button className="inv-summary-card" key={i.id} onClick={() => abrir(i.id)} aria-label={`Abrir inventário ${i.id}`}>
         <div className="inv-summary-heading"><span className="inv-summary-icon"><ClipboardList size={23} /></span><span className="inv-summary-badges">{i.peso_padrao && <span className="inv-badge">Peso padrão</span>}<span className={`inv-badge ${i.status}`}>{i.status === 'aberto' ? 'Aberto' : 'Encerrado'}</span></span></div>
-        <h3>Inventário {i.id}</h3><span className="inv-card-date">Iniciado em {data(i.inicio)}</span>
+        <h3>Inventário {i.id}</h3><span className="inv-product-description">{descricaoInventario(i.produtos)}</span><span className="inv-card-date">Iniciado em {data(i.inicio)}</span>
         <span className="inv-card-date">Operador: {i.operador_nome || 'Não informado'}</span>
         <div className="inv-summary-counts"><span><Boxes size={17} /><strong>{i.total_pallets}</strong> pallets</span><span><Package size={17} /><strong>{i.total_caixas}</strong> caixas</span></div>
         <div className="inv-summary-weight"><Weight size={19} /><strong>{kg(i.peso_total_kg)} <small>kg</small></strong></div>
         <div className="inv-card-bottom"><span>Ver detalhes</span><ArrowUpRight size={18} /></div>
       </button>)}</div>
-      {!filtrados.length && <div className="inv-card inv-empty"><ClipboardList size={32} /><strong>{carregando ? 'Carregando inventários…' : lista.length ? 'Nenhum inventário encontrado' : 'Nenhum inventário cadastrado'}</strong><p>{lista.length ? 'Experimente outro número ou status.' : 'Os inventários criados na aba Inventário aparecerão aqui.'}</p></div>}
+      {!filtrados.length && <div className="inv-card inv-empty"><ClipboardList size={32} /><strong>{carregando ? 'Carregando inventários…' : lista.length ? 'Nenhum inventário encontrado' : 'Nenhum inventário cadastrado'}</strong><p>{lista.length ? 'Experimente outro número, produto ou status.' : 'Os inventários criados na aba Inventário aparecerão aqui.'}</p></div>}
     </>}
     {id && !detalhe && !erro && <div className="inv-empty">Carregando detalhes…</div>}
     {id && detalhe && <>
+      <p className="inv-product-description">{descricaoInventario(detalhe.produtos)}</p>
       <p>Operador: <strong>{detalhe.operador_nome || 'Não informado'}</strong> · Tipo: <strong>{detalhe.peso_padrao ? 'Peso padrão' : 'Peso variável'}</strong></p>
       <div className="inv-detail-meta"><span className={`inv-badge ${detalhe.status}`}>{detalhe.status === 'aberto' ? 'Aberto' : 'Encerrado'}</span><span>Início: {data(detalhe.inicio)}</span>{detalhe.fim && <span>Encerramento: {data(detalhe.fim)}</span>}</div>
       <div className="inv-stats inv-query-stats"><article><Boxes size={22} /><div><span>Pallets</span><strong>{detalhe.pallets.length}</strong></div></article><article><Package size={22} /><div><span>Caixas</span><strong>{caixas.length}</strong></div></article><article><Weight size={22} /><div><span>Peso total</span><strong>{kg(caixas.reduce((s, c) => s + Number(c.peso_kg), 0))} <small>kg</small></strong></div></article></div>

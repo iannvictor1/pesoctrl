@@ -38,6 +38,7 @@
 .inv-summary-icon { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 11px; background: #2b342f; color: #e5bf7c; }
 .inv-summary-card h3 { font-size: 22px; letter-spacing: -.4px; }
 .inv-card-date { color: #a3b5c6; font-size: 12px; font-weight: 400; margin-top: 7px; }
+.inv-product-description { display: block; font-weight: 600; color: #efc486; overflow-wrap: anywhere; margin-top: 6px; }
 .inv-summary-counts { display: flex; flex-wrap: wrap; gap: 18px; padding: 22px 0 14px; }
 .inv-summary-counts > span { display: flex; align-items: center; gap: 6px; color: #bbcad7; font-size: 13px; font-weight: 400; }
 .inv-summary-counts strong { color: #f1f6fa; font-size: 17px; }

@@ -2,6 +2,9 @@ from datetime import datetime
 from decimal import Decimal
 import json
 from pathlib import Path
+import re
+import unicodedata
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
@@ -65,9 +68,46 @@ def campos(row):
     return {column.name: getattr(row, column.name) for column in row.__table__.columns}
 
 
+def produtos_por_inventario(db: Session, inventario_id: int | None = None) -> dict:
+    consulta = select(
+        InventarioCaixa.inventario_id, InventarioCaixa.codigo, InventarioCaixa.descricao
+    ).group_by(
+        InventarioCaixa.inventario_id, InventarioCaixa.codigo, InventarioCaixa.descricao
+    ).order_by(func.min(InventarioCaixa.id))
+    if inventario_id is not None:
+        consulta = consulta.where(InventarioCaixa.inventario_id == inventario_id)
+    produtos = {}
+    for id_, etiqueta, descricao in db.execute(consulta):
+        codigo = interpretar_etiqueta(etiqueta)["produto_codigo"]
+        chave = (codigo, None if codigo else descricao.strip().casefold())
+        produtos.setdefault(id_, {}).setdefault(chave, {"codigo": codigo, "descricao": descricao})
+    return {id_: list(itens.values()) for id_, itens in produtos.items()}
+
+
+def nome_planilha(inventario_id: int, produtos: list[dict]) -> str:
+    nome = f"inventario_{inventario_id}"
+    for indice, produto in enumerate(produtos):
+        descricao = re.sub(r'[<>:"/\\|?*\x00-\x1f]', " ", produto["descricao"]).strip(" .")
+        identificacao = " - ".join(filter(None, [produto["codigo"], descricao]))
+        restante = len(produtos) - indice - 1
+        sufixo = f" +{restante} produtos" if restante else ""
+        disponivel = 180 - len((nome + sufixo + " - .xlsx").encode("utf-8"))
+        if len(identificacao.encode("utf-8")) > disponivel:
+            if indice == 0:
+                nome += " - " + identificacao.encode("utf-8")[:disponivel].decode("utf-8", errors="ignore").rstrip(" .")
+                nome += sufixo
+            else:
+                nome += f" +{restante + 1} produtos"
+            break
+        nome += " - " + identificacao
+    return nome + ".xlsx"
+
+
 @router.get("")
 def listar(db: Session = Depends(get_db)):
-    return [campos(row) for row in db.scalars(select(Inventario).order_by(Inventario.id.desc()))]
+    produtos = produtos_por_inventario(db)
+    return [{**campos(row), "produtos": produtos.get(row.id, [])}
+            for row in db.scalars(select(Inventario).order_by(Inventario.id.desc()))]
 
 
 @router.post("")
@@ -78,7 +118,7 @@ def criar(payload: InventarioPayload, db: Session = Depends(get_db)):
     row = Inventario(operador_nome=operador_nome, peso_padrao=payload.peso_padrao)
     db.add(row)
     db.commit()
-    return campos(row)
+    return {**campos(row), "produtos": []}
 
 
 @router.get("/resumos")
@@ -100,7 +140,8 @@ def resumos(db: Session = Depends(get_db)):
     ).outerjoin(pallets, pallets.c.inventario_id == Inventario.id)
       .outerjoin(caixas, caixas.c.inventario_id == Inventario.id)
       .order_by(Inventario.id.desc())).all()
-    return [{**campos(row), "total_pallets": np, "total_caixas": nc, "peso_total_kg": peso}
+    produtos = produtos_por_inventario(db)
+    return [{**campos(row), "total_pallets": np, "total_caixas": nc, "peso_total_kg": peso, "produtos": produtos.get(row.id, [])}
             for row, np, nc, peso in rows]
 
 
@@ -111,7 +152,8 @@ def detalhe(inventario_id: int, db: Session = Depends(get_db)):
         raise HTTPException(404, "Inventário não encontrado.")
     pallets = db.scalars(select(InventarioPallet).where(InventarioPallet.inventario_id == inventario_id).order_by(InventarioPallet.id)).all()
     caixas = db.scalars(select(InventarioCaixa).where(InventarioCaixa.inventario_id == inventario_id).order_by(InventarioCaixa.id.desc())).all()
-    return {**campos(row), "pallets": [{**campos(p), "caixas": [campos(c) for c in caixas if c.pallet_id == p.id]} for p in pallets]}
+    produtos = produtos_por_inventario(db, inventario_id)
+    return {**campos(row), "produtos": produtos.get(inventario_id, []), "pallets": [{**campos(p), "caixas": [campos(c) for c in caixas if c.pallet_id == p.id]} for p in pallets]}
 
 
 @router.get("/{inventario_id}/exportar")
@@ -122,10 +164,15 @@ def exportar(inventario_id: int, db: Session = Depends(get_db)):
     obter_inventario(db, inventario_id)
     dados = detalhe(inventario_id, db)
     db.commit()
+    nome = nome_planilha(inventario_id, dados["produtos"])
+    nome_ascii = unicodedata.normalize("NFD", nome).encode("ascii", errors="ignore").decode("ascii")
     return Response(
         content=gerar_planilha(dados),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f'attachment; filename="inventario_{inventario_id}.xlsx"', "Cache-Control": "no-store"},
+        headers={
+            "Content-Disposition": f'attachment; filename="{nome_ascii}"; filename*=UTF-8\'\'{quote(nome, safe="")}',
+            "Cache-Control": "no-store",
+        },
     )
 
 
